@@ -4,7 +4,6 @@ import { Sidebar } from "./components/layout/Sidebar";
 import { ToastProvider } from "./components/ui/Toast";
 import { MyPRsPage } from "./pages/MyPRsPage";
 import { ReviewRequestsPage } from "./pages/ReviewRequestsPage";
-import { SettingsPage } from "./pages/SettingsPage";
 import { GlobalSettingsPage } from "./pages/GlobalSettingsPage";
 import { FlaggedPRsPage } from "./pages/FlaggedPRsPage";
 import { PRDetailPage } from "./pages/PRDetailPage";
@@ -20,9 +19,11 @@ import { usePRStore } from "./stores/prStore";
 import { useSettingsStore } from "./stores/settingsStore";
 import { useFlagStore } from "./stores/flagStore";
 import { useRepoStore } from "./stores/repoStore";
+import { useAuthStore } from "./stores/authStore";
 
 
 function AppContent() {
+  const { isAuthenticated } = useAuthStore();
   // Listen for backend debug log events.
   usePollerEvents();
   // Global VIM-style keyboard navigation.
@@ -30,8 +31,6 @@ function AppContent() {
   // Re-focus webview content when the native window regains focus (fixes
   // vim keys breaking after Cmd+Tab in production Wails builds on macOS).
   useWindowFocus();
-
-  const repos = useRepoStore((s) => s.repos);
 
   // Hydrate persisted settings and cache timestamps on startup.
   useEffect(() => {
@@ -58,8 +57,7 @@ function AppContent() {
     });
   }, []);
 
-  // Show onboarding if no repos are tracked yet.
-  const showOnboarding = repos.length === 0;
+  const showOnboarding = !isAuthenticated;
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background">
@@ -83,7 +81,7 @@ function AppContent() {
             />
             <Route path="/reviewed" element={<Navigate to="/review-requests" replace />} />
             <Route path="/flagged" element={<FlaggedPRsPage />} />
-            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/settings" element={<Navigate to="/global-settings" replace />} />
             <Route path="/global-settings" element={<GlobalSettingsPage />} />
             <Route path="/pr/:nodeId" element={<ErrorBoundary label="PR Detail"><PRDetailPage /></ErrorBoundary>} />
           </Routes>

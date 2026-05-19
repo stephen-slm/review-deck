@@ -28,7 +28,7 @@ const navItems: NavItem[] = [
     badgeKey: "reviews",
   },
   { to: "/flagged", label: "Flagged", icon: AlertTriangle, badgeKey: "flagged" },
-  { to: "/settings", label: "Settings", icon: Settings },
+  { to: "/global-settings", label: "Settings", icon: Settings },
 ];
 
 export function Sidebar() {
