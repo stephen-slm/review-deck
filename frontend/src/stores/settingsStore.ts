@@ -26,6 +26,7 @@ import { PRSizeThresholds, DEFAULT_PR_SIZE_THRESHOLDS } from "@/lib/prSizes";
 const DEFAULT_THEME: ThemeChoice = "system";
 
 const DEFAULT_CACHE_TTL_MINUTES = 5;
+const DEFAULT_POLL_INTERVAL_MINUTES = 5;
 const DEFAULT_PR_REFRESH_INTERVAL_SECONDS = 30;
 
 const DEFAULT_FILTERED_COMMENT_USERS = ["copilot-pull-request-reviewer[bot]", "github-actions[bot]"];
@@ -42,6 +43,7 @@ interface SettingsState {
   filteredReviewUsers: string[];
   theme: ThemeChoice;
   cacheTTLMinutes: number;
+  pollIntervalMinutes: number;
   /** How often the PR detail page auto-refreshes (in seconds). */
   prRefreshIntervalSeconds: number;
   /** Tracked teams keyed by org name */
@@ -67,6 +69,8 @@ interface SettingsState {
   setTheme: (theme: ThemeChoice) => Promise<void>;
   loadCacheTTL: () => Promise<void>;
   setCacheTTL: (minutes: number) => Promise<void>;
+  loadPollInterval: () => Promise<void>;
+  setPollInterval: (minutes: number) => Promise<void>;
   loadPRRefreshInterval: () => Promise<void>;
   setPRRefreshInterval: (seconds: number) => Promise<void>;
   loadTeams: (org: string) => Promise<void>;
@@ -154,6 +158,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   filteredReviewUsers: DEFAULT_FILTERED_REVIEW_USERS,
   theme: DEFAULT_THEME,
   cacheTTLMinutes: DEFAULT_CACHE_TTL_MINUTES,
+  pollIntervalMinutes: DEFAULT_POLL_INTERVAL_MINUTES,
   prRefreshIntervalSeconds: DEFAULT_PR_REFRESH_INTERVAL_SECONDS,
   teamsByOrg: {},
   prioritiesByOrg: {},
@@ -325,6 +330,25 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     await SetSetting("cache_ttl_minutes", String(clamped));
     set({ cacheTTLMinutes: clamped });
     usePRStore.getState().setCacheTTL(clamped * 60 * 1000);
+  },
+
+  loadPollInterval: async () => {
+    try {
+      const val = await GetSetting("poll_interval_minutes");
+      const minutes = parseInt(val, 10);
+      if (!isNaN(minutes) && minutes >= 1) {
+        set({ pollIntervalMinutes: minutes });
+      }
+    } catch {
+      // Setting doesn't exist yet — use default.
+    }
+  },
+
+  setPollInterval: async (minutes: number) => {
+    const { SetPollInterval } = await import("../../wailsjs/go/main/App");
+    const clamped = Math.max(1, Math.min(60, Math.round(minutes)));
+    await SetPollInterval(clamped);
+    set({ pollIntervalMinutes: clamped });
   },
 
   loadPRRefreshInterval: async () => {

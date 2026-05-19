@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -31,6 +32,7 @@ type App struct {
 	settingsService     *services.SettingsService
 	repoService         *services.RepoService
 	workspaceService    *services.WorkspaceService
+	poller              *services.Poller
 }
 
 // NewApp creates a new App. Initializes the database and services
@@ -56,10 +58,12 @@ func NewApp() *App {
 	settingsService := services.NewSettingsService(db)
 	repoService := services.NewRepoService(db)
 	workspaceService := services.NewWorkspaceService(db)
+	poller := services.NewPoller(db, 5*time.Minute)
 
 	// Register consumers so login/logout propagates the client.
 	authService.RegisterConsumer(prService)
 	authService.RegisterConsumer(repoService)
+	authService.RegisterConsumer(poller)
 
 	app := &App{
 		db:                  db,
@@ -68,6 +72,7 @@ func NewApp() *App {
 		settingsService:     settingsService,
 		repoService:         repoService,
 		workspaceService:    workspaceService,
+		poller:              poller,
 	}
 
 	// Register app as a consumer so it can install the log hook on new clients.
@@ -114,8 +119,13 @@ func (a *App) startup(ctx context.Context) {
 
 // domReady is called after the frontend DOM has been loaded.
 func (a *App) domReady(ctx context.Context) {
-	// Request notification permission and install the foreground delegate.
 	initNotifications()
+	a.poller.Start(ctx, wailsRuntime.EventsEmit)
+}
+
+// SetPollInterval updates the background poller's interval (in minutes).
+func (a *App) SetPollInterval(minutes int) {
+	a.poller.SetInterval(minutes)
 }
 
 // SyncOrgMembers forces a refresh of the org members cache for the given org.
@@ -209,6 +219,7 @@ func (a *App) ImageProxyMiddleware() func(next http.Handler) http.Handler {
 
 // shutdown is called when the app is closing.
 func (a *App) shutdown(ctx context.Context) {
+	a.poller.Stop()
 	if a.db != nil {
 		a.db.Close()
 	}

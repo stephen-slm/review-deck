@@ -14,6 +14,10 @@ export function SetClient(arg1) {
   return window['go']['main']['App']['SetClient'](arg1);
 }
 
+export function SetPollInterval(arg1) {
+  return window['go']['main']['App']['SetPollInterval'](arg1);
+}
+
 export function SyncOrgMembers(arg1) {
   return window['go']['main']['App']['SyncOrgMembers'](arg1);
 }

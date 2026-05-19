@@ -8,4 +8,6 @@ export function SendNotification(arg1:string,arg2:string):Promise<void>;
 
 export function SetClient(arg1:github.Client):Promise<void>;
 
+export function SetPollInterval(arg1:number):Promise<void>;
+
 export function SyncOrgMembers(arg1:string):Promise<void>;
