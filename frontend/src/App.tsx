@@ -21,8 +21,9 @@ import { useSettingsStore } from "./stores/settingsStore";
 import { useFlagStore } from "./stores/flagStore";
 import { useRepoStore } from "./stores/repoStore";
 
+
 function AppContent() {
-  // Listen for backend poller events and push data into stores.
+  // Listen for backend debug log events.
   usePollerEvents();
   // Global VIM-style keyboard navigation.
   useVimNavigation();
@@ -31,7 +32,6 @@ function AppContent() {
   useWindowFocus();
 
   const repos = useRepoStore((s) => s.repos);
-  const selectedRepo = useRepoStore((s) => s.selectedRepo);
 
   // Hydrate persisted settings and cache timestamps on startup.
   useEffect(() => {
@@ -40,13 +40,17 @@ function AppContent() {
     useSettingsStore.getState().loadPRRefreshInterval();
     useSettingsStore.getState().loadPRSizeThresholds();
     useSettingsStore.getState().loadReviewTemplates();
-    useSettingsStore.getState().loadShowAllRepos();
     useSettingsStore.getState().loadPRPageSize();
-    // Load repos and persisted selection — repo-scoped settings are loaded
-    // by the selectedRepo effect below once the selection is known.
-    useRepoStore.getState().loadRepos().then(() => {
-      useRepoStore.getState().loadSelectedRepo();
-    });
+    // Load global filter settings.
+    useSettingsStore.getState().loadFilterBots();
+    useSettingsStore.getState().loadHideStackedPRs();
+    useSettingsStore.getState().loadHideDraftPRs();
+    useSettingsStore.getState().loadFilteredCommentUsers();
+    useSettingsStore.getState().loadFilteredReviewUsers();
+    // Load repos for onboarding check.
+    useRepoStore.getState().loadRepos();
+    // Load global flag rules.
+    useFlagStore.getState().loadRules("");
     // Load orgs then teams + priorities so PR grouping and priority sorting work on initial load.
     useSettingsStore.getState().loadOrgs().then(() => {
       useSettingsStore.getState().loadAllTeams();
@@ -54,17 +58,8 @@ function AppContent() {
     });
   }, []);
 
-  // Reload repo-scoped settings whenever the selected repo changes.
-  useEffect(() => {
-    const repoId = selectedRepo
-      ? `${selectedRepo.repoOwner}/${selectedRepo.repoName}`
-      : "";
-    useSettingsStore.getState().loadRepoSettings(repoId);
-    useFlagStore.getState().loadRules(repoId);
-  }, [selectedRepo?.repoOwner, selectedRepo?.repoName]);
-
   // Show onboarding if no repos are tracked yet.
-  const showOnboarding = repos.length === 0 || !selectedRepo;
+  const showOnboarding = repos.length === 0;
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background">

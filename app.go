@@ -9,9 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -33,7 +31,6 @@ type App struct {
 	settingsService     *services.SettingsService
 	repoService         *services.RepoService
 	workspaceService    *services.WorkspaceService
-	poller *services.Poller
 }
 
 // NewApp creates a new App. Initializes the database and services
@@ -59,12 +56,10 @@ func NewApp() *App {
 	settingsService := services.NewSettingsService(db)
 	repoService := services.NewRepoService(db)
 	workspaceService := services.NewWorkspaceService(db)
-	poller := services.NewPoller(db, 5*time.Minute)
 
 	// Register consumers so login/logout propagates the client.
 	authService.RegisterConsumer(prService)
 	authService.RegisterConsumer(repoService)
-	authService.RegisterConsumer(poller)
 
 	app := &App{
 		db:                  db,
@@ -73,7 +68,6 @@ func NewApp() *App {
 		settingsService:     settingsService,
 		repoService:         repoService,
 		workspaceService:    workspaceService,
-		poller: poller,
 	}
 
 	// Register app as a consumer so it can install the log hook on new clients.
@@ -122,38 +116,11 @@ func (a *App) startup(ctx context.Context) {
 func (a *App) domReady(ctx context.Context) {
 	// Request notification permission and install the foreground delegate.
 	initNotifications()
-
-	// Start the background poller if we have an authenticated client.
-	if a.authService.IsAuthenticated() {
-		a.poller.Start(ctx, wailsRuntime.EventsEmit)
-	}
-}
-
-// StartPoller starts the background polling loop. Called from frontend after login.
-func (a *App) StartPoller() {
-	if a.ctx != nil && a.authService.IsAuthenticated() {
-		a.poller.Start(a.ctx, wailsRuntime.EventsEmit)
-	}
-}
-
-// StopPoller stops the background polling loop. Called from frontend on logout.
-func (a *App) StopPoller() {
-	a.poller.Stop()
 }
 
 // SyncOrgMembers forces a refresh of the org members cache for the given org.
 func (a *App) SyncOrgMembers(org string) error {
 	return a.prService.SyncOrgMembers(org)
-}
-
-// SetPollInterval updates the poller interval and persists it to the database.
-func (a *App) SetPollInterval(minutes int) error {
-	minutes = max(1, min(60, minutes))
-	if err := a.db.SetSetting("poll_interval_minutes", strconv.Itoa(minutes)); err != nil {
-		return err
-	}
-	a.poller.SetInterval(minutes)
-	return nil
 }
 
 // SendNotification delivers a native macOS notification via
@@ -242,7 +209,6 @@ func (a *App) ImageProxyMiddleware() func(next http.Handler) http.Handler {
 
 // shutdown is called when the app is closing.
 func (a *App) shutdown(ctx context.Context) {
-	a.poller.Stop()
 	if a.db != nil {
 		a.db.Close()
 	}

@@ -14,18 +14,6 @@ export function SetClient(arg1) {
   return window['go']['main']['App']['SetClient'](arg1);
 }
 
-export function SetPollInterval(arg1) {
-  return window['go']['main']['App']['SetPollInterval'](arg1);
-}
-
-export function StartPoller() {
-  return window['go']['main']['App']['StartPoller']();
-}
-
-export function StopPoller() {
-  return window['go']['main']['App']['StopPoller']();
-}
-
 export function SyncOrgMembers(arg1) {
   return window['go']['main']['App']['SyncOrgMembers'](arg1);
 }

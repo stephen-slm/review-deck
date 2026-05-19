@@ -1,23 +1,20 @@
 import { useEffect, useCallback, useMemo } from "react";
 import { usePRStore, type PageDirection, type PaginationState } from "@/stores/prStore";
 import { useAuthStore } from "@/stores/authStore";
-import { useRepoStore } from "@/stores/repoStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { PRTable } from "@/components/pr/PRTable";
 import { LastRefreshed } from "@/components/ui/LastRefreshed";
-import { RefreshCw, AlertCircle, FolderGit2 } from "lucide-react";
+import { RefreshCw, AlertCircle } from "lucide-react";
 import { useFlagStore } from "@/stores/flagStore";
 import {
-  GetReviewedByMeForRepoPage,
   GetReviewedByMeAllReposPage,
 } from "../../wailsjs/go/services/PullRequestService";
 
 export function ReviewedByMePage() {
   const { isAuthenticated, user } = useAuthStore();
-  const selectedRepo = useRepoStore((s) => s.selectedRepo);
   const isFlagged = useFlagStore((s) => s.isFlagged);
   const flagRules = useFlagStore((s) => s.rules);
-  const { teamsByOrg, loadAllTeams, showAllRepos } = useSettingsStore();
+  const { teamsByOrg, loadAllTeams, orgs } = useSettingsStore();
   const {
     pages,
     isLoading,
@@ -31,21 +28,15 @@ export function ReviewedByMePage() {
   const pg = pages.reviewedByMe;
   const loading = isLoading.reviewedByMe;
 
-  const owner = selectedRepo?.repoOwner ?? "";
-  const repo = selectedRepo?.repoName ?? "";
-  const canFetch = showAllRepos || (!!owner && !!repo);
-
   const fetchRaw = useCallback(
     async (pageSize: number, cursor: string) => {
-      if (showAllRepos) return GetReviewedByMeAllReposPage(pageSize, cursor);
-      return GetReviewedByMeForRepoPage(owner, repo, pageSize, cursor);
+      return GetReviewedByMeAllReposPage(pageSize, cursor);
     },
-    [owner, repo, showAllRepos],
+    [],
   );
 
   const fetchPage = useCallback(
     async (pageSize: number, cursor: string) => {
-      if (!canFetch) return;
       const page = await fetchRaw(pageSize, cursor);
       const prs = page.pullRequests || [];
       const info = page.pageInfo;
@@ -70,21 +61,19 @@ export function ReviewedByMePage() {
         lastFetchedAt: { ...s.lastFetchedAt, reviewedByMe: now },
       }));
     },
-    [canFetch, fetchRaw],
+    [fetchRaw],
   );
 
   const forceRefresh = useCallback(() => {
-    if (!canFetch) return;
     clearError();
     usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewedByMe: true } }));
     fetchPage(usePRStore.getState().pages.reviewedByMe.pageSize, "").catch(() =>
       usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewedByMe: false } })),
     );
-  }, [canFetch, fetchPage, clearError]);
+  }, [fetchPage, clearError]);
 
   const handlePageChange = useCallback(
     (direction: PageDirection) => {
-      if (!canFetch) return;
       const pgState = usePRStore.getState().pages.reviewedByMe;
       const nav = resolveNav(pgState, direction);
       if (!nav) return;
@@ -116,29 +105,35 @@ export function ReviewedByMePage() {
           usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewedByMe: false } })),
         );
     },
-    [canFetch, fetchRaw],
+    [fetchRaw],
   );
 
   const handlePageSizeChange = useCallback(
     (size: number) => {
       setPageSize("reviewedByMe", size, () => {
-        if (!canFetch) return Promise.resolve();
         usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewedByMe: true } }));
         return fetchPage(size, "");
       });
     },
-    [canFetch, fetchPage, setPageSize],
+    [fetchPage, setPageSize],
   );
 
   const handleFetchMore = useCallback(() => {
-    if (!canFetch) return;
     appendNextPage("reviewedByMe", (pageSize, cursor) => fetchRaw(pageSize, cursor));
-  }, [canFetch, fetchRaw, appendNextPage]);
+  }, [fetchRaw, appendNextPage]);
 
   useEffect(() => { loadAllTeams(); }, [loadAllTeams]);
   const viewerTeams = useMemo(
-    () => (teamsByOrg[owner] || []).map((t) => ({ slug: t.teamSlug, name: t.teamName })),
-    [teamsByOrg, owner],
+    () => {
+      const teams: { slug: string; name: string }[] = [];
+      for (const org of orgs) {
+        for (const t of (teamsByOrg[org] || [])) {
+          teams.push({ slug: t.teamSlug, name: t.teamName });
+        }
+      }
+      return teams;
+    },
+    [teamsByOrg, orgs],
   );
 
   // Filter out the viewer's own PRs — this page is for PRs authored by others.
@@ -157,14 +152,14 @@ export function ReviewedByMePage() {
 
   // Fetch data when repo changes
   useEffect(() => {
-    if (!isAuthenticated || !canFetch) return;
+    if (!isAuthenticated) return;
     usePRStore.getState().fetchIfStale("reviewedByMe", async () => {
       usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewedByMe: true } }));
       await fetchPage(usePRStore.getState().pages.reviewedByMe.pageSize, "");
     }).catch(() =>
       usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewedByMe: false } })),
     );
-  }, [isAuthenticated, canFetch, owner, repo, fetchPage, showAllRepos]);
+  }, [isAuthenticated, fetchPage]);
 
   if (!isAuthenticated) {
     return (
@@ -179,31 +174,13 @@ export function ReviewedByMePage() {
     );
   }
 
-  if (!showAllRepos && !selectedRepo) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <div className="text-center">
-          <FolderGit2 className="mx-auto h-10 w-10 text-muted-foreground" />
-          <p className="mt-3 text-sm text-muted-foreground">
-            Select a repository from the sidebar to view reviewed PRs.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold tracking-tight">Reviewed by Me</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Open pull requests you have reviewed
-            {showAllRepos ? (
-              <> across <span className="font-medium text-foreground">all repositories</span></>
-            ) : (
-              <> in <span className="font-medium text-foreground">{`${owner}/${repo}`}</span></>
-            )}.
+            Open pull requests you have reviewed across all repositories.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -240,7 +217,7 @@ export function ReviewedByMePage() {
         flaggedNodeIds={flaggedNodeIds}
         viewerTeams={viewerTeams}
         onMerge={async (nodeId) => { await usePRStore.getState().mergePR(nodeId, "SQUASH"); forceRefresh(); }}
-        groupByRepo={showAllRepos}
+        groupByRepo={true}
       />
     </div>
   );

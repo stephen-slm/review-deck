@@ -207,25 +207,14 @@ func (p *Poller) poll(ctx context.Context) {
 		return
 	}
 
+	if enabled, _ := p.db.GetSetting("poller_enabled"); enabled == "false" {
+		return
+	}
+
 	// Fetch tracked repos instead of orgs.
 	repos, err := p.db.GetTrackedRepos()
 	if err != nil || len(repos) == 0 {
 		return
-	}
-
-	// When the user has selected a single repo (showAllRepos is off),
-	// only poll that repo to avoid unnecessary API calls.
-	if showAll, _ := p.db.GetSetting("show_all_repos"); showAll != "true" {
-		if idStr, _ := p.db.GetSetting("selected_repo_id"); idStr != "" {
-			if id, err := strconv.Atoi(idStr); err == nil && id > 0 {
-				for _, r := range repos {
-					if r.ID == id {
-						repos = []storage.TrackedRepo{r}
-						break
-					}
-				}
-			}
-		}
 	}
 
 	// Use cached viewer login; fetch once per client lifetime.

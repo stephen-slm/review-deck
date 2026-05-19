@@ -234,7 +234,6 @@ export function PRTable({
       onToggleDrafts: () => setLocalHideDrafts((prev) => !(prev ?? globalHideDrafts)),
       onToggleStacked: () => setLocalHideStacked((prev) => !(prev ?? globalHideStacked)),
       onToggleApproved: viewerLogin ? () => setHideApproved((prev) => !prev) : null,
-      onToggleAllRepos: groupByRepo !== undefined ? () => useSettingsStore.getState().setShowAllRepos(!useSettingsStore.getState().showAllRepos) : null,
       onTabDirect: onTabDirect || null,
     });
 
@@ -723,20 +722,6 @@ export function PRTable({
           >
             <CheckCircle2 className="h-3.5 w-3.5" />
             {hideApproved ? "Approved hidden" : "Approved"}
-          </button>
-        )}
-        {groupByRepo !== undefined && (
-          <button
-            onClick={() => useSettingsStore.getState().setShowAllRepos(!groupByRepo)}
-            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs transition-colors ${
-              groupByRepo
-                ? "border-primary/50 bg-primary/10 text-primary hover:bg-primary/20"
-                : "border-input bg-background text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-            }`}
-            title={groupByRepo ? "Showing all repos (click to show selected repo only)" : "Showing selected repo (click to show all repos)"}
-          >
-            <FolderGit2 className="h-3.5 w-3.5" />
-            {groupByRepo ? "All repos" : "All repos"}
           </button>
         )}
         {data.length > 0 && (

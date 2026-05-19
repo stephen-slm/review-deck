@@ -1,26 +1,22 @@
 import { useEffect, useCallback, useMemo } from "react";
 import { usePRStore, type PageDirection, type PaginationState } from "@/stores/prStore";
 import { useAuthStore } from "@/stores/authStore";
-import { useRepoStore } from "@/stores/repoStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { PRTable } from "@/components/pr/PRTable";
 import { LastRefreshed } from "@/components/ui/LastRefreshed";
-import { RefreshCw, AlertCircle, FolderGit2 } from "lucide-react";
+import { RefreshCw, AlertCircle } from "lucide-react";
 import { github } from "../../wailsjs/go/models";
 import { useFlagStore } from "@/stores/flagStore";
 import {
-  GetReviewRequestsForRepoPage,
   GetReviewRequestsAllReposPage,
-  GetReviewedByMeForRepoPage,
   GetReviewedByMeAllReposPage,
 } from "../../wailsjs/go/services/PullRequestService";
 
 export function ReviewRequestsPage() {
   const { isAuthenticated, user } = useAuthStore();
-  const selectedRepo = useRepoStore((s) => s.selectedRepo);
   const isFlagged = useFlagStore((s) => s.isFlagged);
   const flagRules = useFlagStore((s) => s.rules);
-  const { loadAllPriorities, getPriorityNames, teamsByOrg, loadAllTeams, showAllRepos, filteredReviewUsers } = useSettingsStore();
+  const { loadAllPriorities, getPriorityNames, teamsByOrg, loadAllTeams, filteredReviewUsers, orgs } = useSettingsStore();
   const {
     pages,
     isLoading,
@@ -38,22 +34,16 @@ export function ReviewRequestsPage() {
   const loading = isLoading.reviewRequests || isLoading.reviewedByMe;
   const viewerLogin = user?.login;
 
-  const owner = selectedRepo?.repoOwner ?? "";
-  const repo = selectedRepo?.repoName ?? "";
-  const canFetch = showAllRepos || (!!owner && !!repo);
-
   // --- Review Requests fetch ---
   const fetchRawReviewRequests = useCallback(
     async (pageSize: number, cursor: string) => {
-      if (showAllRepos) return GetReviewRequestsAllReposPage(pageSize, cursor);
-      return GetReviewRequestsForRepoPage(owner, repo, pageSize, cursor);
+      return GetReviewRequestsAllReposPage(pageSize, cursor);
     },
-    [owner, repo, showAllRepos],
+    [],
   );
 
   const fetchReviewRequestsPage = useCallback(
     async (pageSize: number, cursor: string) => {
-      if (!canFetch) return;
       const page = await fetchRawReviewRequests(pageSize, cursor);
       const prs = page.pullRequests || [];
       const info = page.pageInfo;
@@ -78,21 +68,19 @@ export function ReviewRequestsPage() {
         lastFetchedAt: { ...s.lastFetchedAt, reviewRequests: now },
       }));
     },
-    [canFetch, fetchRawReviewRequests],
+    [fetchRawReviewRequests],
   );
 
   // --- Reviewed by Me fetch ---
   const fetchRawReviewedByMe = useCallback(
     async (pageSize: number, cursor: string) => {
-      if (showAllRepos) return GetReviewedByMeAllReposPage(pageSize, cursor);
-      return GetReviewedByMeForRepoPage(owner, repo, pageSize, cursor);
+      return GetReviewedByMeAllReposPage(pageSize, cursor);
     },
-    [owner, repo, showAllRepos],
+    [],
   );
 
   const fetchReviewedByMePage = useCallback(
     async (pageSize: number, cursor: string) => {
-      if (!canFetch) return;
       const page = await fetchRawReviewedByMe(pageSize, cursor);
       const prs = page.pullRequests || [];
       const info = page.pageInfo;
@@ -117,7 +105,7 @@ export function ReviewRequestsPage() {
         lastFetchedAt: { ...s.lastFetchedAt, reviewedByMe: now },
       }));
     },
-    [canFetch, fetchRawReviewedByMe],
+    [fetchRawReviewedByMe],
   );
 
   // --- Merged data ---
@@ -131,7 +119,6 @@ export function ReviewRequestsPage() {
 
   // --- Combined actions ---
   const forceRefresh = useCallback(() => {
-    if (!canFetch) return;
     clearError();
     usePRStore.setState((s) => ({
       isLoading: { ...s.isLoading, reviewRequests: true, reviewedByMe: true },
@@ -144,11 +131,11 @@ export function ReviewRequestsPage() {
     fetchReviewedByMePage(rbmSize, "").catch(() =>
       usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewedByMe: false } })),
     );
-  }, [canFetch, fetchReviewRequestsPage, fetchReviewedByMePage, clearError]);
+  }, [fetchReviewRequestsPage, fetchReviewedByMePage, clearError]);
 
   const handlePageChange = useCallback(
     (direction: PageDirection) => {
-      if (!canFetch) return;
+
       const pgState = usePRStore.getState().pages.reviewRequests;
       const nav = resolveNav(pgState, direction);
       if (!nav) return;
@@ -180,24 +167,24 @@ export function ReviewRequestsPage() {
           usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewRequests: false } })),
         );
     },
-    [canFetch, fetchRawReviewRequests],
+    [fetchRawReviewRequests],
   );
 
   const handlePageSizeChange = useCallback(
     (size: number) => {
       setPageSize("reviewRequests", size, () => {
-        if (!canFetch) return Promise.resolve();
+
         usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewRequests: true } }));
         return fetchReviewRequestsPage(size, "");
       });
     },
-    [canFetch, fetchReviewRequestsPage, setPageSize],
+    [fetchReviewRequestsPage, setPageSize],
   );
 
   const handleFetchMore = useCallback(() => {
-    if (!canFetch) return;
+
     appendNextPage("reviewRequests", (pageSize, cursor) => fetchRawReviewRequests(pageSize, cursor));
-  }, [canFetch, fetchRawReviewRequests, appendNextPage]);
+  }, [fetchRawReviewRequests, appendNextPage]);
 
   useEffect(() => {
     loadAllPriorities();
@@ -205,8 +192,16 @@ export function ReviewRequestsPage() {
   }, [loadAllPriorities, loadAllTeams]);
 
   const viewerTeams = useMemo(
-    () => (teamsByOrg[owner] || []).map((t) => ({ slug: t.teamSlug, name: t.teamName })),
-    [teamsByOrg, owner],
+    () => {
+      const teams: { slug: string; name: string }[] = [];
+      for (const org of orgs) {
+        for (const t of (teamsByOrg[org] || [])) {
+          teams.push({ slug: t.teamSlug, name: t.teamName });
+        }
+      }
+      return teams;
+    },
+    [teamsByOrg, orgs],
   );
 
   const priorityNames = useMemo(() => getPriorityNames(), [getPriorityNames]);
@@ -237,7 +232,7 @@ export function ReviewRequestsPage() {
 
   // Fetch both datasets when repo changes
   useEffect(() => {
-    if (!isAuthenticated || !canFetch) return;
+    if (!isAuthenticated) return;
     usePRStore.getState().fetchIfStale("reviewRequests", async () => {
       usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewRequests: true } }));
       await fetchReviewRequestsPage(usePRStore.getState().pages.reviewRequests.pageSize, "");
@@ -250,7 +245,7 @@ export function ReviewRequestsPage() {
     }).catch(() =>
       usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewedByMe: false } })),
     );
-  }, [isAuthenticated, canFetch, owner, repo, fetchReviewRequestsPage, fetchReviewedByMePage, showAllRepos]);
+  }, [isAuthenticated, fetchReviewRequestsPage, fetchReviewedByMePage]);
 
   if (!isAuthenticated) {
     return (
@@ -265,19 +260,6 @@ export function ReviewRequestsPage() {
     );
   }
 
-  if (!showAllRepos && !selectedRepo) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <div className="text-center">
-          <FolderGit2 className="mx-auto h-10 w-10 text-muted-foreground" />
-          <p className="mt-3 text-sm text-muted-foreground">
-            Select a repository from the sidebar to view reviews.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
   const olderTimestamp = Math.min(lastFetchedAt.reviewRequests || 0, lastFetchedAt.reviewedByMe || 0) || lastFetchedAt.reviewRequests;
 
   return (
@@ -286,12 +268,7 @@ export function ReviewRequestsPage() {
         <div>
           <h2 className="text-2xl font-bold tracking-tight">Reviews</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Pull requests requesting or with your review
-            {showAllRepos ? (
-              <> across <span className="font-medium text-foreground">all repositories</span></>
-            ) : (
-              <> in <span className="font-medium text-foreground">{`${owner}/${repo}`}</span></>
-            )}.
+            Pull requests requesting or with your review across all repositories.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -331,7 +308,7 @@ export function ReviewRequestsPage() {
         flaggedNodeIds={flaggedNodeIds}
         viewerTeams={viewerTeams}
         onMerge={async (nodeId) => { await usePRStore.getState().mergePR(nodeId, "SQUASH"); forceRefresh(); }}
-        groupByRepo={showAllRepos}
+        groupByRepo={true}
       />
     </div>
   );

@@ -708,8 +708,7 @@ export const PRDetailPage = memo(function PRDetailPage() {
   }, [nodeId]);
 
   // Auto-fetch fresh PR data on mount. Always fetch — the store copy may be
-  // stale, or the PR may not be in the store at all (e.g. in "All Repos" mode
-  // after a repo switch that cleared the store).
+  // stale, or the PR may not be in the store at all.
   // NOTE: Wrapped in setTimeout(0) to defer the fetch out of React's commit
   // phase, preventing nested-update count overflow (error #185).
   useEffect(() => {

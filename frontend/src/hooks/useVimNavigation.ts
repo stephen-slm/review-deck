@@ -64,9 +64,6 @@ export function useVimNavigation() {
         useVimStore.getState().toggleCommandPalette();
       },
 
-      // ---- Global: Repo selector (Cmd+0) ----
-      "$mod+0": vim(() => window.dispatchEvent(new Event("repo-selector:toggle"))),
-
       // ---- Global: Tab navigation (Cmd+1 through Cmd+5) ----
       "$mod+1": vim(() => navigate(TAB_ROUTES[0])),
       "$mod+2": vim(() => navigate(TAB_ROUTES[1])),
@@ -288,12 +285,6 @@ export function useVimNavigation() {
       "f": vim(() => {
         const { onToggleApproved } = getActions();
         if (onToggleApproved) onToggleApproved();
-      }),
-
-      // ---- Toggle "all repos" visibility (w for "wide" view) ----
-      "w": vim(() => {
-        const { onToggleAllRepos } = getActions();
-        if (onToggleAllRepos) onToggleAllRepos();
       }),
 
       // ---- Smooth scroll: Shift+J (down) / Shift+K (up) ----

@@ -17,7 +17,6 @@ import {
   GetCachedRepoLabels,
 } from "../../wailsjs/go/services/SettingsService";
 import { SyncTeamsForOrg, GetRepoLabels } from "../../wailsjs/go/services/PullRequestService";
-import { SetPollInterval } from "../../wailsjs/go/main/App";
 import { github, storage } from "../../wailsjs/go/models";
 import { usePRStore } from "./prStore";
 import { ThemeChoice, themeChoices } from "../theme";
@@ -27,7 +26,6 @@ import { PRSizeThresholds, DEFAULT_PR_SIZE_THRESHOLDS } from "@/lib/prSizes";
 const DEFAULT_THEME: ThemeChoice = "system";
 
 const DEFAULT_CACHE_TTL_MINUTES = 5;
-const DEFAULT_POLL_INTERVAL_MINUTES = 5;
 const DEFAULT_PR_REFRESH_INTERVAL_SECONDS = 30;
 
 const DEFAULT_FILTERED_COMMENT_USERS = ["copilot-pull-request-reviewer[bot]", "github-actions[bot]"];
@@ -35,8 +33,6 @@ const DEFAULT_FILTERED_REVIEW_USERS = ["copilot-pull-request-reviewer[bot]", "gi
 
 interface SettingsState {
   orgs: string[];
-  /** The repo identifier (owner/name) that repo-scoped settings are currently loaded for. */
-  repoId: string;
   filterBots: boolean;
   hideStackedPRs: boolean;
   hideDraftPRs: boolean;
@@ -46,7 +42,6 @@ interface SettingsState {
   filteredReviewUsers: string[];
   theme: ThemeChoice;
   cacheTTLMinutes: number;
-  pollIntervalMinutes: number;
   /** How often the PR detail page auto-refreshes (in seconds). */
   prRefreshIntervalSeconds: number;
   /** Tracked teams keyed by org name */
@@ -58,8 +53,6 @@ interface SettingsState {
   loadOrgs: () => Promise<void>;
   addOrg: (org: string) => Promise<void>;
   removeOrg: (org: string) => Promise<void>;
-  /** Load all repo-scoped settings for the given repo (owner/name). Falls back to global values for migration. */
-  loadRepoSettings: (repoId: string) => Promise<void>;
   loadFilterBots: () => Promise<void>;
   setFilterBots: (enabled: boolean) => Promise<void>;
   loadHideStackedPRs: () => Promise<void>;
@@ -74,8 +67,6 @@ interface SettingsState {
   setTheme: (theme: ThemeChoice) => Promise<void>;
   loadCacheTTL: () => Promise<void>;
   setCacheTTL: (minutes: number) => Promise<void>;
-  loadPollInterval: () => Promise<void>;
-  setPollInterval: (minutes: number) => Promise<void>;
   loadPRRefreshInterval: () => Promise<void>;
   setPRRefreshInterval: (seconds: number) => Promise<void>;
   loadTeams: (org: string) => Promise<void>;
@@ -148,47 +139,14 @@ interface SettingsState {
   loadReviewTemplates: () => Promise<void>;
   setReviewTemplates: (templates: { name: string; body: string }[]) => Promise<void>;
 
-  /** When true, My PRs page shows PRs from all tracked repos instead of the selected repo. */
-  showAllRepos: boolean;
-  loadShowAllRepos: () => Promise<void>;
-  setShowAllRepos: (enabled: boolean) => Promise<void>;
-
   /** Number of PRs to request per page from GitHub's API. */
   prPageSize: number;
   loadPRPageSize: () => Promise<void>;
   setPRPageSize: (size: number) => Promise<void>;
 }
 
-/** Return the repo-scoped setting key, e.g. `repo:acme/my-app:filter_bots`. */
-function repoKey(repoId: string, key: string): string {
-  return `repo:${repoId}:${key}`;
-}
-
-/**
- * Try reading a repo-scoped setting; if missing, fall back to the global key.
- * When falling back, the global value is materialised into the repo-scoped key
- * so that each repository gets its own independent copy from that point on.
- */
-async function getRepoSetting(repoId: string, key: string): Promise<string> {
-  if (repoId) {
-    try {
-      const val = await GetSetting(repoKey(repoId, key));
-      if (val !== undefined && val !== null && val !== "") return val;
-    } catch { /* fall through to global */ }
-  }
-  // Fall back to the global value.
-  const globalVal = await GetSetting(key).catch(() => "");
-  // Materialise the fallback into the repo-scoped key so each repo is
-  // independent going forward.
-  if (repoId && globalVal) {
-    SetSetting(repoKey(repoId, key), globalVal).catch(() => {});
-  }
-  return globalVal;
-}
-
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   orgs: [],
-  repoId: "",
   filterBots: false,
   hideStackedPRs: false,
   hideDraftPRs: false,
@@ -196,7 +154,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   filteredReviewUsers: DEFAULT_FILTERED_REVIEW_USERS,
   theme: DEFAULT_THEME,
   cacheTTLMinutes: DEFAULT_CACHE_TTL_MINUTES,
-  pollIntervalMinutes: DEFAULT_POLL_INTERVAL_MINUTES,
   prRefreshIntervalSeconds: DEFAULT_PR_REFRESH_INTERVAL_SECONDS,
   teamsByOrg: {},
   prioritiesByOrg: {},
@@ -204,7 +161,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   sourceBasePath: "",
   prSizeThresholds: DEFAULT_PR_SIZE_THRESHOLDS,
   reviewTemplates: [],
-  showAllRepos: false,
   prPageSize: 25,
   isLoading: false,
 
@@ -228,25 +184,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     await get().loadOrgs();
   },
 
-  loadRepoSettings: async (repoId: string) => {
-    dlog("settings:loadRepo", `start repoId="${repoId}"`);
-    set({ repoId });
-    // Reload all repo-scoped settings for the new repo.
-    const [owner, repo] = repoId.split("/");
-    await Promise.all([
-      get().loadFilterBots(),
-      get().loadHideStackedPRs(),
-      get().loadHideDraftPRs(),
-      get().loadFilteredCommentUsers(),
-      get().loadFilteredReviewUsers(),
-      owner && repo ? get().loadLabels(owner, repo) : Promise.resolve(),
-    ]);
-    dlog("settings:loadRepo", `done repoId="${repoId}"`);
-  },
-
   loadFilterBots: async () => {
     try {
-      const val = await getRepoSetting(get().repoId, "filter_bots");
+      const val = await GetSetting("filter_bots");
       dlog("settings:set", `filterBots=${val === "true"}`);
       set({ filterBots: val === "true" });
     } catch {
@@ -255,16 +195,13 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   setFilterBots: async (enabled: boolean) => {
-    const owner = get().repoId;
-    const v = enabled ? "true" : "false";
-    if (owner) await SetSetting(repoKey(owner, "filter_bots"), v);
-    await SetSetting("filter_bots", v); // keep global in sync for backend poller
+    await SetSetting("filter_bots", enabled ? "true" : "false");
     set({ filterBots: enabled });
   },
 
   loadHideStackedPRs: async () => {
     try {
-      const val = await getRepoSetting(get().repoId, "hide_stacked_prs");
+      const val = await GetSetting("hide_stacked_prs");
       set({ hideStackedPRs: val === "true" });
     } catch {
       set({ hideStackedPRs: false });
@@ -272,16 +209,13 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   setHideStackedPRs: async (enabled: boolean) => {
-    const owner = get().repoId;
-    const v = enabled ? "true" : "false";
-    if (owner) await SetSetting(repoKey(owner, "hide_stacked_prs"), v);
-    await SetSetting("hide_stacked_prs", v);
+    await SetSetting("hide_stacked_prs", enabled ? "true" : "false");
     set({ hideStackedPRs: enabled });
   },
 
   loadHideDraftPRs: async () => {
     try {
-      const val = await getRepoSetting(get().repoId, "hide_draft_prs");
+      const val = await GetSetting("hide_draft_prs");
       set({ hideDraftPRs: val === "true" });
     } catch {
       set({ hideDraftPRs: false });
@@ -289,16 +223,13 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   setHideDraftPRs: async (enabled: boolean) => {
-    const owner = get().repoId;
-    const v = enabled ? "true" : "false";
-    if (owner) await SetSetting(repoKey(owner, "hide_draft_prs"), v);
-    await SetSetting("hide_draft_prs", v);
+    await SetSetting("hide_draft_prs", enabled ? "true" : "false");
     set({ hideDraftPRs: enabled });
   },
 
   loadFilteredCommentUsers: async () => {
     try {
-      const val = await getRepoSetting(get().repoId, "filtered_comment_users");
+      const val = await GetSetting("filtered_comment_users");
       if (val) {
         const parsed = JSON.parse(val) as string[];
         if (Array.isArray(parsed)) {
@@ -314,9 +245,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       const legacy = await GetSetting("hide_copilot_reviews");
       if (legacy === "true") {
         set({ filteredCommentUsers: DEFAULT_FILTERED_COMMENT_USERS });
-        const owner = get().repoId;
-        const key = owner ? repoKey(owner, "filtered_comment_users") : "filtered_comment_users";
-        await SetSetting(key, JSON.stringify(DEFAULT_FILTERED_COMMENT_USERS));
+        await SetSetting("filtered_comment_users", JSON.stringify(DEFAULT_FILTERED_COMMENT_USERS));
         return;
       }
     } catch { /* ignore */ }
@@ -324,16 +253,13 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   setFilteredCommentUsers: async (users: string[]) => {
-    const owner = get().repoId;
-    const v = JSON.stringify(users);
-    if (owner) await SetSetting(repoKey(owner, "filtered_comment_users"), v);
-    await SetSetting("filtered_comment_users", v);
+    await SetSetting("filtered_comment_users", JSON.stringify(users));
     set({ filteredCommentUsers: users });
   },
 
   loadFilteredReviewUsers: async () => {
     try {
-      const val = await getRepoSetting(get().repoId, "filtered_review_users");
+      const val = await GetSetting("filtered_review_users");
       if (val) {
         const parsed = JSON.parse(val) as string[];
         if (Array.isArray(parsed)) {
@@ -350,9 +276,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       const legacy = await GetSetting("hide_copilot_reviews");
       if (legacy === "true") {
         set({ filteredReviewUsers: DEFAULT_FILTERED_REVIEW_USERS });
-        const owner = get().repoId;
-        const key = owner ? repoKey(owner, "filtered_review_users") : "filtered_review_users";
-        await SetSetting(key, JSON.stringify(DEFAULT_FILTERED_REVIEW_USERS));
+        await SetSetting("filtered_review_users", JSON.stringify(DEFAULT_FILTERED_REVIEW_USERS));
         return;
       }
     } catch { /* ignore */ }
@@ -360,10 +284,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   setFilteredReviewUsers: async (users: string[]) => {
-    const owner = get().repoId;
-    const v = JSON.stringify(users);
-    if (owner) await SetSetting(repoKey(owner, "filtered_review_users"), v);
-    await SetSetting("filtered_review_users", v);
+    await SetSetting("filtered_review_users", JSON.stringify(users));
     set({ filteredReviewUsers: users });
   },
 
@@ -404,24 +325,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     await SetSetting("cache_ttl_minutes", String(clamped));
     set({ cacheTTLMinutes: clamped });
     usePRStore.getState().setCacheTTL(clamped * 60 * 1000);
-  },
-
-  loadPollInterval: async () => {
-    try {
-      const val = await GetSetting("poll_interval_minutes");
-      const minutes = parseInt(val, 10);
-      if (!isNaN(minutes) && minutes >= 1) {
-        set({ pollIntervalMinutes: minutes });
-      }
-    } catch {
-      // Setting doesn't exist yet — use default.
-    }
-  },
-
-  setPollInterval: async (minutes: number) => {
-    const clamped = Math.max(1, Math.min(60, Math.round(minutes)));
-    await SetPollInterval(clamped);
-    set({ pollIntervalMinutes: clamped });
   },
 
   loadPRRefreshInterval: async () => {
@@ -730,30 +633,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setReviewTemplates: async (templates: { name: string; body: string }[]) => {
     await SetSetting("review_templates", JSON.stringify(templates));
     set({ reviewTemplates: templates });
-  },
-
-  loadShowAllRepos: async () => {
-    try {
-      const val = await GetSetting("show_all_repos");
-      set({ showAllRepos: val === "true" });
-    } catch {
-      set({ showAllRepos: false });
-    }
-  },
-
-  setShowAllRepos: async (enabled: boolean) => {
-    await SetSetting("show_all_repos", enabled ? "true" : "false");
-    set({ showAllRepos: enabled });
-    // Invalidate cache timestamps so the next fetchIfStale triggers a re-fetch
-    // with the correct scope.  Don't clear page items or call resetPages() —
-    // that changes the useFindPR fingerprint which causes React error #185
-    // (maximum update depth exceeded) on the PR detail page.
-    usePRStore.setState((s) => ({
-      lastFetchedAt: {
-        ...s.lastFetchedAt,
-        myPRs: 0, myRecentMerged: 0, reviewRequests: 0, reviewedByMe: 0,
-      },
-    }));
   },
 
   loadPRPageSize: async () => {

@@ -2,7 +2,10 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"time"
 
@@ -328,45 +331,120 @@ func (c *Client) searchPRsPage(ctx context.Context, queryStr string, pageSize in
 	return page, nil
 }
 
+// ---- REST API for viewer's PRs (most reliable) ----
+
+// GetViewerOpenPRs returns all of the authenticated user's open PRs using
+// the GitHub REST search API.
+func (c *Client) GetViewerOpenPRs(ctx context.Context) ([]PullRequest, error) {
+	start := time.Now()
+	c.logf("rest:myPRs", "fetching all open PRs")
+
+	viewer, err := c.GetViewer(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("get viewer: %w", err)
+	}
+
+	apiURL := fmt.Sprintf("https://api.github.com/search/issues?q=is:pr+author:%s+is:open&sort=updated&order=desc&per_page=30", viewer.Login)
+	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		c.logf("rest:myPRs", "ERROR (%s): %v", time.Since(start), err)
+		return nil, fmt.Errorf("search PRs: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != 200 {
+		body, _ := io.ReadAll(resp.Body)
+		c.logf("rest:myPRs", "ERROR (%s): status %d: %s", time.Since(start), resp.StatusCode, string(body))
+		return nil, fmt.Errorf("search PRs: HTTP %d", resp.StatusCode)
+	}
+
+	var result struct {
+		Items []struct {
+			Number    int    `json:"number"`
+			Title     string `json:"title"`
+			HTMLURL   string `json:"html_url"`
+			State     string `json:"state"`
+			Draft     bool   `json:"draft"`
+			NodeID    string `json:"node_id"`
+			CreatedAt string `json:"created_at"`
+			UpdatedAt string `json:"updated_at"`
+			User      struct {
+				Login string `json:"login"`
+			} `json:"user"`
+		} `json:"items"`
+	}
+
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, fmt.Errorf("decode search results: %w", err)
+	}
+
+	var prs []PullRequest
+	for _, item := range result.Items {
+		owner, repo := parseRepoFromURL(item.HTMLURL)
+		pr := PullRequest{
+			NodeID:    item.NodeID,
+			Number:    item.Number,
+			URL:       item.HTMLURL,
+			Title:     item.Title,
+			State:     strings.ToUpper(item.State),
+			IsDraft:   item.Draft,
+			Author:    item.User.Login,
+			RepoOwner: owner,
+			RepoName:  repo,
+		}
+		pr.CreatedAt, _ = time.Parse(time.RFC3339, item.CreatedAt)
+		pr.UpdatedAt, _ = time.Parse(time.RFC3339, item.UpdatedAt)
+		prs = append(prs, pr)
+	}
+
+	c.logf("rest:myPRs", "OK %d PRs in %s", len(prs), time.Since(start))
+	return prs, nil
+}
+
+// parseRepoFromURL extracts owner and repo from a GitHub PR URL.
+func parseRepoFromURL(prURL string) (owner, repo string) {
+	// https://github.com/owner/repo/pull/123
+	trimmed := strings.TrimPrefix(prURL, "https://github.com/")
+	parts := strings.Split(trimmed, "/")
+	if len(parts) >= 2 {
+		return parts[0], parts[1]
+	}
+	return "", ""
+}
+
 // ---- Repository PR connection (bypasses search index) ----
 
-// prFieldsLight is a minimal set of PR fields for the repository connection
-// fallback. Omits reviews, review requests, assignees, and labels to avoid
-// timeouts on large repos.
+// prFieldsLight is the absolute minimum set of PR fields — scalar fields only,
+// no nested connections (no commits, reviews, labels, etc.) to avoid GitHub
+// GraphQL timeouts.
 type prFieldsLight struct {
-	ID     string `graphql:"id"`
-	Number int
-	Title  string
-	URL    string `graphql:"url"`
-	State  githubv4.PullRequestState
-	Body   string
-
-	IsDraft        bool
-	IsInMergeQueue bool `graphql:"isInMergeQueue"`
-	Mergeable      githubv4.MergeableState
-	ReviewDecision githubv4.PullRequestReviewDecision
+	ID      string `graphql:"id"`
+	Number  int
+	Title   string
+	URL     string `graphql:"url"`
+	State   githubv4.PullRequestState
+	IsDraft bool
 
 	Additions    int
 	Deletions    int
 	ChangedFiles int
 
 	HeadRefName string
-	HeadRefOid  string `graphql:"headRefOid"`
 	BaseRefName string
 
 	CreatedAt time.Time
 	UpdatedAt time.Time
-	MergedAt  *time.Time
-	ClosedAt  *time.Time
 
 	Author struct {
-		Login     string
-		AvatarURL string `graphql:"avatarUrl(size: 64)"`
-	} `graphql:"author"`
-
-	MergedBy *struct {
 		Login string
-	} `graphql:"mergedBy"`
+	} `graphql:"author"`
 
 	Repository struct {
 		Name  string
@@ -375,56 +453,27 @@ type prFieldsLight struct {
 		}
 	}
 
-	Commits struct {
-		TotalCount int
-		Nodes      []struct {
-			Commit struct {
-				StatusCheckRollup *struct {
-					State githubv4.StatusState
-				}
-			}
-		}
-	} `graphql:"commits(last: 1)"`
 }
 
 func convertPRFieldsLight(pr prFieldsLight) PullRequest {
-	result := PullRequest{
-		NodeID:         pr.ID,
-		Number:         pr.Number,
-		URL:            pr.URL,
-		RepoOwner:      pr.Repository.Owner.Login,
-		RepoName:       pr.Repository.Name,
-		Title:          pr.Title,
-		Body:           pr.Body,
-		HeadRef:        pr.HeadRefName,
-		HeadRefOid:     pr.HeadRefOid,
-		BaseRef:        pr.BaseRefName,
-		State:          string(pr.State),
-		IsDraft:        pr.IsDraft,
-		IsInMergeQueue: pr.IsInMergeQueue,
-		Mergeable:      string(pr.Mergeable),
-		ReviewDecision: string(pr.ReviewDecision),
-		Additions:      pr.Additions,
-		Deletions:      pr.Deletions,
-		ChangedFiles:   pr.ChangedFiles,
-		Author:         pr.Author.Login,
-		AuthorAvatar:   pr.Author.AvatarURL,
-		CreatedAt:      pr.CreatedAt,
-		UpdatedAt:      pr.UpdatedAt,
-		MergedAt:       pr.MergedAt,
-		ClosedAt:       pr.ClosedAt,
-		CommitCount:    pr.Commits.TotalCount,
+	return PullRequest{
+		NodeID:       pr.ID,
+		Number:       pr.Number,
+		URL:          pr.URL,
+		RepoOwner:    pr.Repository.Owner.Login,
+		RepoName:     pr.Repository.Name,
+		Title:        pr.Title,
+		HeadRef:      pr.HeadRefName,
+		BaseRef:      pr.BaseRefName,
+		State:        string(pr.State),
+		IsDraft:      pr.IsDraft,
+		Additions:    pr.Additions,
+		Deletions:    pr.Deletions,
+		ChangedFiles: pr.ChangedFiles,
+		Author:       pr.Author.Login,
+		CreatedAt:    pr.CreatedAt,
+		UpdatedAt:    pr.UpdatedAt,
 	}
-	if pr.MergedBy != nil {
-		result.MergedBy = pr.MergedBy.Login
-	}
-	if len(pr.Commits.Nodes) > 0 {
-		rollup := pr.Commits.Nodes[0].Commit.StatusCheckRollup
-		if rollup != nil {
-			result.ChecksStatus = string(rollup.State)
-		}
-	}
-	return result
 }
 
 // repoPRsQuery queries a repository's pullRequests connection directly,
@@ -590,16 +639,9 @@ func (c *Client) GetReviewedByUserPage(ctx context.Context, org, user string, si
 
 // ---- Repo-scoped fetch-all variants (used by poller) ----
 
-// GetMyOpenPRsForRepo returns ALL open PRs authored by the given user in a specific repo.
-// Uses the repository PR connection (reliable on large repos) with search as fallback.
-func (c *Client) GetMyOpenPRsForRepo(ctx context.Context, owner, repo, user string, filterBots bool) ([]PullRequest, error) {
-	prs, err := c.fetchRepoPRs(ctx, owner, repo, []githubv4.PullRequestState{githubv4.PullRequestStateOpen}, user, 5)
-	if err == nil {
-		return prs, nil
-	}
-	c.logf("gql:repoPRs", "connection failed, falling back to search: %v", err)
-	query := buildQuery(fmt.Sprintf("is:pr author:%s is:open repo:%s/%s", user, owner, repo), filterBots, nil)
-	return c.searchAllPRs(ctx, query)
+// GetMyOpenPRsForRepo returns all open PRs authored by the viewer.
+func (c *Client) GetMyOpenPRsForRepo(ctx context.Context, _, _, _ string, _ bool) ([]PullRequest, error) {
+	return c.GetViewerOpenPRs(ctx)
 }
 
 // GetMyRecentMergedPRsForRepo returns ALL recently merged PRs for a specific repo.
@@ -629,21 +671,16 @@ func (c *Client) GetReviewedByUserForRepo(ctx context.Context, owner, repo, user
 
 // ---- Repo-scoped paginated variants (used by frontend) ----
 
-// GetMyOpenPRsForRepoPage returns a single page of open PRs for a specific repo.
-// Uses the repository PR connection (reliable on large repos) with search as fallback.
-func (c *Client) GetMyOpenPRsForRepoPage(ctx context.Context, owner, repo, user string, pageSize int, cursor string, filterBots bool) (*PRPage, error) {
-	if cursor == "" {
-		prs, err := c.fetchRepoPRs(ctx, owner, repo, []githubv4.PullRequestState{githubv4.PullRequestStateOpen}, user, 5)
-		if err == nil {
-			return &PRPage{
-				PullRequests: prs,
-				PageInfo:     PageInfo{TotalCount: len(prs)},
-			}, nil
-		}
-		c.logf("gql:repoPRs", "connection failed, falling back to search: %v", err)
+// GetMyOpenPRsForRepoPage returns all of the viewer's open PRs.
+func (c *Client) GetMyOpenPRsForRepoPage(ctx context.Context, _, _, _ string, _ int, _ string, _ bool) (*PRPage, error) {
+	prs, err := c.GetViewerOpenPRs(ctx)
+	if err != nil {
+		return nil, err
 	}
-	q := buildQuery(fmt.Sprintf("is:pr author:%s is:open repo:%s/%s", user, owner, repo), filterBots, nil)
-	return c.searchPRsPage(ctx, q, pageSize, cursor)
+	return &PRPage{
+		PullRequests: prs,
+		PageInfo:     PageInfo{TotalCount: len(prs)},
+	}, nil
 }
 
 // GetMyRecentMergedPRsForRepoPage returns a single page of merged PRs for a specific repo.

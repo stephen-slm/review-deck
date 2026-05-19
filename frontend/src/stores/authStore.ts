@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import { Login, Logout, IsAuthenticated, GetUser } from "../../wailsjs/go/services/AuthService";
-import { StartPoller, StopPoller } from "../../wailsjs/go/main/App";
 import { github } from "../../wailsjs/go/models";
 import { dlog } from "@/lib/debugLog";
 
@@ -49,7 +48,6 @@ export const useAuthStore = create<AuthState>((set) => ({
       const user = await Login(token);
       dlog("auth:login", `OK user=${user?.login ?? "(null)"}`);
       set({ isAuthenticated: true, user, isLoading: false, error: null });
-      StartPoller().catch(console.error);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       dlog("auth:login", `ERROR: ${message}`);
@@ -60,7 +58,6 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   logout: async () => {
     try {
-      StopPoller().catch(console.error);
       await Logout();
     } finally {
       set({ isAuthenticated: false, user: null, error: null });

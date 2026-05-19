@@ -23,8 +23,8 @@ const globalTabs: TabDef[] = [
 
 export function GlobalSettingsPage() {
   const { isAuthenticated, user, error, login, logout, clearError } = useAuthStore();
-  const { theme, loadTheme, setTheme, cacheTTLMinutes, loadCacheTTL, setCacheTTL, pollIntervalMinutes, loadPollInterval, setPollInterval, prRefreshIntervalSeconds, loadPRRefreshInterval, setPRRefreshInterval, aiReviewPrompt, loadAiReviewPrompt, setAiReviewPrompt, aiMaxCost, loadAiMaxCost, setAiMaxCost, aiDescriptionPrompt, loadAiDescriptionPrompt, setAiDescriptionPrompt, aiDescriptionMaxCost, loadAiDescriptionMaxCost, setAiDescriptionMaxCost, aiTitlePrompt, loadAiTitlePrompt, setAiTitlePrompt, aiMaxTurns, loadAiMaxTurns, setAiMaxTurns, prSizeThresholds, loadPRSizeThresholds, setPRSizeThresholds, showAllRepos, loadShowAllRepos, setShowAllRepos, prPageSize, loadPRPageSize, setPRPageSize } = useSettingsStore();
-  const { repos, selectedRepoId, selectRepo, addRepo, removeRepo, loadRepos, isLoading: repoLoading } = useRepoStore();
+  const { theme, loadTheme, setTheme, cacheTTLMinutes, loadCacheTTL, setCacheTTL, prRefreshIntervalSeconds, loadPRRefreshInterval, setPRRefreshInterval, aiReviewPrompt, loadAiReviewPrompt, setAiReviewPrompt, aiMaxCost, loadAiMaxCost, setAiMaxCost, aiDescriptionPrompt, loadAiDescriptionPrompt, setAiDescriptionPrompt, aiDescriptionMaxCost, loadAiDescriptionMaxCost, setAiDescriptionMaxCost, aiTitlePrompt, loadAiTitlePrompt, setAiTitlePrompt, aiMaxTurns, loadAiMaxTurns, setAiMaxTurns, prSizeThresholds, loadPRSizeThresholds, setPRSizeThresholds, prPageSize, loadPRPageSize, setPRPageSize } = useSettingsStore();
+  const { repos, addRepo, removeRepo, loadRepos, isLoading: repoLoading } = useRepoStore();
 
   const [activeTab, setActiveTab] = useState<GlobalTab>("general");
   const [token, setToken] = useState("");
@@ -34,7 +34,6 @@ export function GlobalSettingsPage() {
   useEffect(() => {
     loadTheme();
     loadCacheTTL();
-    loadPollInterval();
     loadPRRefreshInterval();
     loadAiReviewPrompt();
     loadAiMaxCost();
@@ -43,10 +42,9 @@ export function GlobalSettingsPage() {
     loadAiTitlePrompt();
     loadAiMaxTurns();
     loadPRSizeThresholds();
-    loadShowAllRepos();
     loadPRPageSize();
     loadRepos();
-  }, [loadTheme, loadCacheTTL, loadPollInterval, loadPRRefreshInterval, loadAiReviewPrompt, loadAiMaxCost, loadAiDescriptionPrompt, loadAiDescriptionMaxCost, loadAiTitlePrompt, loadAiMaxTurns, loadPRSizeThresholds, loadShowAllRepos, loadPRPageSize, loadRepos]);
+  }, [loadTheme, loadCacheTTL, loadPRRefreshInterval, loadAiReviewPrompt, loadAiMaxCost, loadAiDescriptionPrompt, loadAiDescriptionMaxCost, loadAiTitlePrompt, loadAiMaxTurns, loadPRSizeThresholds, loadPRPageSize, loadRepos]);
 
   // Register vim keybindings: j/k scroll, h/l and 1-3 switch tabs.
   useEffect(() => {
@@ -300,32 +298,6 @@ export function GlobalSettingsPage() {
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-sm font-medium text-foreground">
-                      Show all repositories
-                    </p>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      When enabled, the My PRs page shows pull requests from all tracked
-                      repositories instead of only the selected one.
-                    </p>
-                  </div>
-                  <button
-                    role="switch"
-                    aria-checked={showAllRepos}
-                    onClick={() => setShowAllRepos(!showAllRepos)}
-                    className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-                      showAllRepos ? "bg-primary" : "bg-input"
-                    }`}
-                  >
-                    <span
-                      className={`pointer-events-none block h-4 w-4 rounded-full bg-background shadow-sm ring-0 transition-transform ${
-                        showAllRepos ? "translate-x-4" : "translate-x-0.5"
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between border-t border-border pt-4">
-                  <div>
-                    <p className="text-sm font-medium text-foreground">
                       Page size
                     </p>
                     <p className="mt-0.5 text-xs text-muted-foreground">
@@ -494,33 +466,6 @@ export function GlobalSettingsPage() {
                 </p>
               )}
 
-              {/* Default repository picker */}
-              {repos.length > 1 && (
-                <div className="rounded-lg border border-border bg-card p-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-foreground">Default repository</p>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        Automatically selected when the app starts.
-                      </p>
-                    </div>
-                    <select
-                      value={selectedRepoId ?? ""}
-                      onChange={(e) => {
-                        const id = parseInt(e.target.value, 10);
-                        if (!isNaN(id)) selectRepo(id);
-                      }}
-                      className="max-w-[200px] truncate rounded-md border border-input bg-background px-2 py-1 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                    >
-                      {repos.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.repoOwner}/{r.repoName}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              )}
             </section>
           </>
         )}
@@ -752,7 +697,7 @@ export function GlobalSettingsPage() {
             <section className="space-y-4">
               <div className="flex items-center gap-2">
                 <Timer className="h-5 w-5 text-muted-foreground" />
-                <h3 className="text-lg font-semibold">Cache & Polling</h3>
+                <h3 className="text-lg font-semibold">Cache & Refresh</h3>
               </div>
 
               <div className="rounded-lg border border-border bg-card p-3 space-y-4">
@@ -775,31 +720,6 @@ export function GlobalSettingsPage() {
                       onChange={(e) => {
                         const val = parseInt(e.target.value, 10);
                         if (!isNaN(val)) setCacheTTL(val);
-                      }}
-                      className="w-16 rounded-md border border-input bg-background px-2 py-1 text-right text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                    />
-                    <span className="text-sm text-muted-foreground">min</span>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between border-t border-border pt-4">
-                  <div>
-                    <p className="text-sm font-medium text-foreground">
-                      Poll interval
-                    </p>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      How often the background poller fetches new data from GitHub.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="number"
-                      min={1}
-                      max={60}
-                      value={pollIntervalMinutes}
-                      onChange={(e) => {
-                        const val = parseInt(e.target.value, 10);
-                        if (!isNaN(val)) setPollInterval(val);
                       }}
                       className="w-16 rounded-md border border-input bg-background px-2 py-1 text-right text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                     />

@@ -1,14 +1,11 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { usePRStore, type PageDirection } from "@/stores/prStore";
 import { useAuthStore } from "@/stores/authStore";
-import { useRepoStore } from "@/stores/repoStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { PRTable } from "@/components/pr/PRTable";
 import { LastRefreshed } from "@/components/ui/LastRefreshed";
-import { RefreshCw, AlertCircle, FolderGit2 } from "lucide-react";
+import { RefreshCw, AlertCircle } from "lucide-react";
 import {
-  GetMyPRsForRepoPage,
-  GetMyRecentMergedForRepoPage,
   GetMyPRsAllReposPage,
   GetMyRecentMergedAllReposPage,
 } from "../../wailsjs/go/services/PullRequestService";
@@ -19,8 +16,7 @@ type Tab = "open" | "merged";
 
 export function MyPRsPage() {
   const { isAuthenticated } = useAuthStore();
-  const selectedRepo = useRepoStore((s) => s.selectedRepo);
-  const { teamsByOrg, loadAllTeams, showAllRepos } = useSettingsStore();
+  const { teamsByOrg, loadAllTeams, orgs } = useSettingsStore();
 
   const {
     pages,
@@ -44,37 +40,26 @@ export function MyPRsPage() {
   const loadingMerged = isLoading.myRecentMerged;
   const loading = activeTab === "open" ? loadingOpen : loadingMerged;
 
-  const owner = selectedRepo?.repoOwner ?? "";
-  const repo = selectedRepo?.repoName ?? "";
-
-  const canFetch = showAllRepos || (!!owner && !!repo);
-
   const fetchOpenRaw = useCallback(
     async (pageSize: number, cursor: string) => {
-      const mode = showAllRepos ? "allRepos" : `${owner}/${repo}`;
-      dlog("myPRs:fetchOpenRaw", `mode=${mode} pageSize=${pageSize} cursor="${cursor}"`);
+      dlog("myPRs:fetchOpenRaw", `pageSize=${pageSize} cursor="${cursor}"`);
       try {
-        const result = showAllRepos
-          ? await GetMyPRsAllReposPage(pageSize, cursor)
-          : await GetMyPRsForRepoPage(owner, repo, pageSize, cursor);
-        dlog("myPRs:fetchOpenRaw", `OK prs=${(result.pullRequests||[]).length} total=${result.pageInfo.totalCount} hasNext=${result.pageInfo.hasNextPage}`);
+        const result = await GetMyPRsAllReposPage(pageSize, cursor);
+        dlog("myPRs:fetchOpenRaw", `OK prs=${(result.pullRequests||[]).length} total=${result.pageInfo.totalCount}`);
         return result;
       } catch (err) {
         dlog("myPRs:fetchOpenRaw", `ERROR: ${err}`);
         throw err;
       }
     },
-    [owner, repo, showAllRepos],
+    [],
   );
 
   const fetchMergedRaw = useCallback(
     async (pageSize: number, cursor: string) => {
-      const mode = showAllRepos ? "allRepos" : `${owner}/${repo}`;
-      dlog("myPRs:fetchMergedRaw", `mode=${mode} pageSize=${pageSize} cursor="${cursor}"`);
+      dlog("myPRs:fetchMergedRaw", `pageSize=${pageSize} cursor="${cursor}"`);
       try {
-        const result = showAllRepos
-          ? await GetMyRecentMergedAllReposPage(14, pageSize, cursor)
-          : await GetMyRecentMergedForRepoPage(owner, repo, 14, pageSize, cursor);
+        const result = await GetMyRecentMergedAllReposPage(14, pageSize, cursor);
         dlog("myPRs:fetchMergedRaw", `OK prs=${(result.pullRequests||[]).length} total=${result.pageInfo.totalCount}`);
         return result;
       } catch (err) {
@@ -82,13 +67,13 @@ export function MyPRsPage() {
         throw err;
       }
     },
-    [owner, repo, showAllRepos],
+    [],
   );
 
   const fetchOpenPage = useCallback(
     async (pageSize: number, cursor: string) => {
-      dlog("myPRs:fetchOpenPage", `canFetch=${canFetch} pageSize=${pageSize} cursor="${cursor}"`);
-      if (!canFetch) return;
+      dlog("myPRs:fetchOpenPage", `isAuthenticated=${isAuthenticated} pageSize=${pageSize} cursor="${cursor}"`);
+      if (!isAuthenticated) return;
       const page = await fetchOpenRaw(pageSize, cursor);
       const prs = page.pullRequests || [];
       const info = page.pageInfo;
@@ -114,13 +99,12 @@ export function MyPRsPage() {
         lastFetchedAt: { ...s.lastFetchedAt, myPRs: now },
       }));
     },
-    [canFetch, fetchOpenRaw],
+    [fetchOpenRaw],
   );
 
   const fetchMergedPage = useCallback(
     async (pageSize: number, cursor: string) => {
-      dlog("myPRs:fetchMergedPage", `canFetch=${canFetch} pageSize=${pageSize} cursor="${cursor}"`);
-      if (!canFetch) return;
+      dlog("myPRs:fetchMergedPage", `pageSize=${pageSize} cursor="${cursor}"`);
       const page = await fetchMergedRaw(pageSize, cursor);
       const prs = page.pullRequests || [];
       const info = page.pageInfo;
@@ -146,11 +130,10 @@ export function MyPRsPage() {
         lastFetchedAt: { ...s.lastFetchedAt, myRecentMerged: now },
       }));
     },
-    [canFetch, fetchMergedRaw],
+    [fetchMergedRaw],
   );
 
   const forceRefresh = useCallback(() => {
-    if (!canFetch) return;
     clearError();
     const ps = usePRStore.getState().pages;
     if (activeTab === "open") {
@@ -164,12 +147,12 @@ export function MyPRsPage() {
         usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, myRecentMerged: false } })),
       );
     }
-  }, [canFetch, activeTab, fetchOpenPage, fetchMergedPage, clearError]);
+  }, [isAuthenticated, activeTab, fetchOpenPage, fetchMergedPage, clearError]);
 
   // Open tab pagination
   const handlePageChangeOpen = useCallback(
     (direction: PageDirection) => {
-      if (!canFetch) return;
+      if (!isAuthenticated) return;
       const pg = usePRStore.getState().pages.myPRs;
       const nav = resolveNav(pg, direction);
       if (!nav) return;
@@ -201,24 +184,24 @@ export function MyPRsPage() {
           usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, myPRs: false } })),
         );
     },
-    [canFetch, fetchOpenRaw],
+    [isAuthenticated, fetchOpenRaw],
   );
 
   const handlePageSizeChangeOpen = useCallback(
     (size: number) => {
       setPageSize("myPRs", size, () => {
-        if (!canFetch) return Promise.resolve();
+        if (!isAuthenticated) return Promise.resolve();
         usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, myPRs: true } }));
         return fetchOpenPage(size, "");
       });
     },
-    [canFetch, fetchOpenPage, setPageSize],
+    [isAuthenticated, fetchOpenPage, setPageSize],
   );
 
   // Merged tab pagination
   const handlePageChangeMerged = useCallback(
     (direction: PageDirection) => {
-      if (!canFetch) return;
+      if (!isAuthenticated) return;
       const pg = usePRStore.getState().pages.myRecentMerged;
       const nav = resolveNav(pg, direction);
       if (!nav) return;
@@ -250,29 +233,29 @@ export function MyPRsPage() {
           usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, myRecentMerged: false } })),
         );
     },
-    [canFetch, fetchMergedRaw],
+    [isAuthenticated, fetchMergedRaw],
   );
 
   const handlePageSizeChangeMerged = useCallback(
     (size: number) => {
       setPageSize("myRecentMerged", size, () => {
-        if (!canFetch) return Promise.resolve();
+        if (!isAuthenticated) return Promise.resolve();
         usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, myRecentMerged: true } }));
         return fetchMergedPage(size, "");
       });
     },
-    [canFetch, fetchMergedPage, setPageSize],
+    [isAuthenticated, fetchMergedPage, setPageSize],
   );
 
   const handleFetchMoreOpen = useCallback(() => {
-    if (!canFetch) return;
+    if (!isAuthenticated) return;
     appendNextPage("myPRs", (pageSize, cursor) => fetchOpenRaw(pageSize, cursor));
-  }, [canFetch, fetchOpenRaw, appendNextPage]);
+  }, [isAuthenticated, fetchOpenRaw, appendNextPage]);
 
   const handleFetchMoreMerged = useCallback(() => {
-    if (!canFetch) return;
+    if (!isAuthenticated) return;
     appendNextPage("myRecentMerged", (pageSize, cursor) => fetchMergedRaw(pageSize, cursor));
-  }, [canFetch, fetchMergedRaw, appendNextPage]);
+  }, [isAuthenticated, fetchMergedRaw, appendNextPage]);
 
   const handleTabDirect = useCallback((index: number) => {
     const tabs: Tab[] = ["open", "merged"];
@@ -281,15 +264,24 @@ export function MyPRsPage() {
 
   useEffect(() => { loadAllTeams(); }, [loadAllTeams]);
   const viewerTeams = useMemo(
-    () => (teamsByOrg[owner] || []).map((t) => ({ slug: t.teamSlug, name: t.teamName })),
-    [teamsByOrg, owner],
+    () => {
+      // Collect teams from all orgs.
+      const teams: { slug: string; name: string }[] = [];
+      for (const org of orgs) {
+        for (const t of (teamsByOrg[org] || [])) {
+          teams.push({ slug: t.teamSlug, name: t.teamName });
+        }
+      }
+      return teams;
+    },
+    [teamsByOrg, orgs],
   );
 
   // Fetch data when repo changes or tab switches
   useEffect(() => {
-    dlog("myPRs:effect", `isAuth=${isAuthenticated} canFetch=${canFetch} owner=${owner} repo=${repo} tab=${activeTab} showAllRepos=${showAllRepos}`);
-    if (!isAuthenticated || !canFetch) {
-      dlog("myPRs:effect", `SKIP: isAuthenticated=${isAuthenticated} canFetch=${canFetch}`);
+    dlog("myPRs:effect", `isAuth=${isAuthenticated} tab=${activeTab}`);
+    if (!isAuthenticated || !isAuthenticated) {
+      dlog("myPRs:effect", `SKIP: isAuthenticated=${isAuthenticated} isAuthenticated=${isAuthenticated}`);
       return;
     }
     if (activeTab === "open") {
@@ -315,7 +307,7 @@ export function MyPRsPage() {
         usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, myRecentMerged: false } }));
       });
     }
-  }, [isAuthenticated, canFetch, owner, repo, activeTab, fetchOpenPage, fetchMergedPage, showAllRepos]);
+  }, [isAuthenticated, activeTab, fetchOpenPage, fetchMergedPage]);
 
   if (!isAuthenticated) {
     return (
@@ -330,31 +322,13 @@ export function MyPRsPage() {
     );
   }
 
-  if (!showAllRepos && !selectedRepo) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <div className="text-center">
-          <FolderGit2 className="mx-auto h-10 w-10 text-muted-foreground" />
-          <p className="mt-3 text-sm text-muted-foreground">
-            Select a repository from the sidebar to view pull requests.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold tracking-tight">My Pull Requests</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Pull requests you have authored
-            {showAllRepos ? (
-              <> across <span className="font-medium text-foreground">all repositories</span></>
-            ) : (
-              <> in <span className="font-medium text-foreground">{`${owner}/${repo}`}</span></>
-            )}.
+            Pull requests you have authored across all repositories.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -436,7 +410,7 @@ export function MyPRsPage() {
           onTabDirect={handleTabDirect}
           viewerTeams={viewerTeams}
           onMerge={async (nodeId) => { await usePRStore.getState().mergePR(nodeId, "SQUASH"); forceRefresh(); }}
-          groupByRepo={showAllRepos}
+          groupByRepo={true}
         />
       ) : (
         <PRTable
@@ -450,7 +424,7 @@ export function MyPRsPage() {
           onFetchMore={handleFetchMoreMerged}
           onTabDirect={handleTabDirect}
           timestampField="mergedAt"
-          groupByRepo={showAllRepos}
+          groupByRepo={true}
         />
       )}
     </div>
