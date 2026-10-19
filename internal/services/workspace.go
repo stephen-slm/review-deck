@@ -26,6 +26,14 @@ const (
 	codexInstallURL      = "https://developers.openai.com/codex/cli/"
 )
 
+const codexTaskInstructions = `You are running inside Review Deck, an unattended application that has already fetched the pull request diff.
+Complete the requested analysis in a single run and return only the requested final response.
+Do not invoke skills, interactive review workflows, subagents, or external services.
+Use targeted read-only source lookups only when needed to verify a concrete issue in the supplied diff; do not perform broad repository exploration.
+Do not run tests, builds, linters, package installation, or other long-running commands.
+The local checkout may differ from the supplied diff, so treat the diff as the source of truth.
+Do not ask questions or wait for user input.`
+
 // defaultReviewPrompt is the fallback system prompt when no custom prompt is configured.
 const defaultReviewPrompt = `You are a senior code reviewer. Analyze this pull request diff for: bugs, security vulnerabilities, performance issues, and code quality concerns. Be concise and actionable. Structure your response as:
 
@@ -433,7 +441,8 @@ func extractJSON(text string) string {
 
 // runCodex executes Codex non-interactively with the prompt and PR diff on stdin.
 // The model and reasoning effort are explicit so user-level Codex configuration
-// cannot silently change Review Deck's default behavior.
+// cannot silently change Review Deck's default behavior. App instructions keep
+// diff analysis separate from interactive skills and long-running coding tasks.
 func (s *WorkspaceService) runCodex(ctx context.Context, repoDir string, diff []byte, prompt, userMessage string) (review string, cost float64, durationMs int, err error) {
 	outputFile, err := os.CreateTemp("", "review-deck-codex-*.txt")
 	if err != nil {
@@ -452,6 +461,7 @@ func (s *WorkspaceService) runCodex(ctx context.Context, repoDir string, diff []
 		"--color", "never",
 		"--model", codexModel,
 		"--config", fmt.Sprintf(`model_reasoning_effort=%q`, codexReasoningEffort),
+		"--config", fmt.Sprintf(`developer_instructions=%q`, codexTaskInstructions),
 		"--output-last-message", outputPath,
 		"--cd", repoDir,
 		"-",
