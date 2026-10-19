@@ -1,7 +1,6 @@
 package services
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -19,6 +18,12 @@ import (
 	"review-deck/internal/storage"
 
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+const (
+	codexModel           = "gpt-5.6-sol"
+	codexReasoningEffort = "high"
+	codexInstallURL      = "https://developers.openai.com/codex/cli/"
 )
 
 // defaultReviewPrompt is the fallback system prompt when no custom prompt is configured.
@@ -98,31 +103,10 @@ Rules:
 - Be specific about what changed, not vague.
 - Do not include ticket/issue numbers — those will be added automatically.`
 
-// streamEvent represents a single line of `claude -p --output-format stream-json --verbose`.
-// We only care about "assistant" (text content) and "result" (metadata/errors) events.
-type streamEvent struct {
-	Type    string `json:"type"`
-	Subtype string `json:"subtype"`
-
-	// "assistant" events carry the model's response text.
-	Message struct {
-		Content []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
-	} `json:"message"`
-
-	// "result" events carry metadata and optional error info.
-	IsError    bool    `json:"is_error"`
-	Result     string  `json:"result"`
-	TotalCost  float64 `json:"total_cost_usd"`
-	DurationMs float64 `json:"duration_ms"`
-}
-
 // ToolAvailability reports which external tools are installed.
 type ToolAvailability struct {
-	Gh     bool `json:"gh"`
-	Claude bool `json:"claude"`
+	Gh    bool `json:"gh"`
+	Codex bool `json:"codex"`
 }
 
 // AIReviewResult is the JSON-friendly result returned to the frontend.
@@ -148,35 +132,6 @@ type CodeTourResult struct {
 	Duration      float64 `json:"duration"`
 	CommentNodeID string  `json:"comment_node_id"`
 	CreatedAt     string  `json:"created_at"`
-}
-
-// extractClaudeError pulls a human-readable message from the Claude CLI's
-// error result string, which often embeds raw JSON API responses.
-func extractClaudeError(raw string) string {
-	if idx := strings.Index(raw, "{"); idx >= 0 {
-		prefix := strings.TrimSpace(raw[:idx])
-		if apiIdx := strings.Index(prefix, "API Error:"); apiIdx >= 0 {
-			prefix = strings.TrimSpace(prefix[:apiIdx])
-		}
-		var wrapper struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		if err := json.Unmarshal([]byte(raw[idx:]), &wrapper); err == nil && wrapper.Error.Message != "" {
-			if prefix != "" {
-				return prefix + " " + wrapper.Error.Message
-			}
-			return wrapper.Error.Message
-		}
-	}
-	if dot := strings.Index(raw, ". "); dot >= 0 && dot < 200 {
-		return raw[:dot+1]
-	}
-	if len(raw) > 200 {
-		return raw[:200] + "..."
-	}
-	return raw
 }
 
 // WorkspaceService provides local workspace actions: checkout, terminal, and
@@ -229,11 +184,11 @@ func (s *WorkspaceService) ghEnv() []string {
 	return env
 }
 
-// CheckToolAvailability reports which CLI tools (gh, claude) are installed.
+// CheckToolAvailability reports which CLI tools (gh, codex) are installed.
 func (s *WorkspaceService) CheckToolAvailability() ToolAvailability {
 	return ToolAvailability{
-		Gh:     gitutil.IsGhInstalled(),
-		Claude: gitutil.IsClaudeInstalled(),
+		Gh:    gitutil.IsGhInstalled(),
+		Codex: gitutil.IsCodexInstalled(),
 	}
 }
 
@@ -298,45 +253,6 @@ func (s *WorkspaceService) getReviewPrompt() string {
 	return prompt
 }
 
-// getMaxCost returns the user-configured max cost per review in USD (0 = unlimited).
-func (s *WorkspaceService) getMaxCost() float64 {
-	val, err := s.db.GetSetting("ai_max_cost")
-	if err != nil || strings.TrimSpace(val) == "" {
-		return 0
-	}
-	f, err := strconv.ParseFloat(strings.TrimSpace(val), 64)
-	if err != nil {
-		return 0
-	}
-	return f
-}
-
-// getMaxTurns returns the user-configured max turns for Claude CLI (default 20).
-func (s *WorkspaceService) getMaxTurns() int {
-	val, err := s.db.GetSetting("ai_max_turns")
-	if err != nil || strings.TrimSpace(val) == "" {
-		return 20
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(val))
-	if err != nil || n < 1 {
-		return 20
-	}
-	return n
-}
-
-// getDescriptionMaxCost returns the user-configured max cost per description generation in USD (0 = unlimited).
-func (s *WorkspaceService) getDescriptionMaxCost() float64 {
-	val, err := s.db.GetSetting("ai_description_max_cost")
-	if err != nil || strings.TrimSpace(val) == "" {
-		return 0
-	}
-	f, err := strconv.ParseFloat(strings.TrimSpace(val), 64)
-	if err != nil {
-		return 0
-	}
-	return f
-}
-
 // GetAIReview returns a cached AI review for a PR (if it exists and is <7 days old).
 func (s *WorkspaceService) GetAIReview(prNodeID string) (*AIReviewResult, error) {
 	r, err := s.db.GetAIReview(prNodeID)
@@ -359,7 +275,7 @@ func (s *WorkspaceService) DeleteAIReview(prNodeID string) error {
 	return s.db.DeleteAIReview(prNodeID)
 }
 
-// StartAIReview kicks off an async Claude code review for a PR.
+// StartAIReview kicks off an async Codex code review for a PR.
 // It emits Wails events: "ai:started", "ai:result", "ai:error".
 func (s *WorkspaceService) StartAIReview(repoOwner, repoName string, prNumber int, prNodeID string) error {
 	if s.ctx == nil {
@@ -370,8 +286,8 @@ func (s *WorkspaceService) StartAIReview(repoOwner, repoName string, prNumber in
 		return errors.New("the GitHub CLI (gh) is not installed — install it from https://cli.github.com")
 	}
 
-	if !gitutil.IsClaudeInstalled() {
-		return errors.New("the Claude CLI is not installed — install it from https://docs.anthropic.com/en/docs/claude-code/overview")
+	if !gitutil.IsCodexInstalled() {
+		return fmt.Errorf("the Codex CLI is not installed — install it from %s", codexInstallURL)
 	}
 
 	repo, err := s.db.GetTrackedRepoByOwnerName(repoOwner, repoName)
@@ -380,14 +296,13 @@ func (s *WorkspaceService) StartAIReview(repoOwner, repoName string, prNumber in
 	}
 
 	prompt := s.getReviewPrompt()
-	maxCost := s.getMaxCost()
-
+	timeout := aiReviewTimeout(s.db)
 	// Cancel any existing review.
 	s.mu.Lock()
 	if s.cancelReview != nil {
 		s.cancelReview()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	s.cancelReview = cancel
 	s.mu.Unlock()
 
@@ -419,11 +334,11 @@ func (s *WorkspaceService) StartAIReview(repoOwner, repoName string, prNumber in
 			return
 		}
 
-		// 2. Run Claude.
-		reviewText, cost, durationMs, err := s.runClaude(ctx, repo.LocalPath, diff, prompt, maxCost, "Review this pull request diff:")
+		// 2. Run Codex.
+		reviewText, cost, durationMs, err := s.runCodex(ctx, repo.LocalPath, diff, prompt, "Review this pull request diff:")
 
 		if ctx.Err() == context.DeadlineExceeded {
-			wailsRuntime.EventsEmit(appCtx, "ai:error", map[string]any{"error": "Claude review timed out (3 minute limit)"})
+			wailsRuntime.EventsEmit(appCtx, "ai:error", map[string]any{"error": fmt.Sprintf("Codex review timed out (%d minute limit)", int(timeout/time.Minute))})
 			return
 		}
 		if err != nil {
@@ -516,122 +431,69 @@ func extractJSON(text string) string {
 	return ""
 }
 
-// extractStreamError scans stream-json output for a result event with is_error=true
-// and returns its error text. Falls back to collecting any non-JSON lines (plain-text
-// errors) so callers don't dump raw hook/session JSON to the UI.
-func extractStreamError(stdout string) string {
-	scanner := bufio.NewScanner(strings.NewReader(stdout))
-	scanner.Buffer(make([]byte, 0, 64*1024), 50*1024*1024)
-	var plainLines []string
-	for scanner.Scan() {
-		line := scanner.Text()
-		var ev streamEvent
-		if json.Unmarshal([]byte(line), &ev) != nil {
-			// Not JSON — likely a plain-text error message from Claude CLI.
-			if trimmed := strings.TrimSpace(line); trimmed != "" {
-				plainLines = append(plainLines, trimmed)
-			}
-			continue
-		}
-		if ev.Type == "result" && ev.IsError && ev.Result != "" {
-			return ev.Result
-		}
+// runCodex executes Codex non-interactively with the prompt and PR diff on stdin.
+// The model and reasoning effort are explicit so user-level Codex configuration
+// cannot silently change Review Deck's default behavior.
+func (s *WorkspaceService) runCodex(ctx context.Context, repoDir string, diff []byte, prompt, userMessage string) (review string, cost float64, durationMs int, err error) {
+	outputFile, err := os.CreateTemp("", "review-deck-codex-*.txt")
+	if err != nil {
+		return "", 0, 0, fmt.Errorf("create Codex output file: %w", err)
 	}
-	if len(plainLines) > 0 {
-		return strings.Join(plainLines, "\n")
+	outputPath := outputFile.Name()
+	if err := outputFile.Close(); err != nil {
+		return "", 0, 0, fmt.Errorf("close Codex output file: %w", err)
 	}
-	return ""
-}
+	defer os.Remove(outputPath)
 
-// runClaude executes claude -p with the diff piped to stdin.
-func (s *WorkspaceService) runClaude(ctx context.Context, repoDir string, diff []byte, prompt string, maxCost float64, userMessage string) (review string, cost float64, durationMs int, err error) {
-	args := []string{"-p",
-		"--verbose",
-		"--output-format", "stream-json",
-		"--max-turns", strconv.Itoa(s.getMaxTurns()),
-		"--append-system-prompt", prompt,
+	args := []string{
+		"exec",
+		"--ephemeral",
+		"--sandbox", "read-only",
+		"--color", "never",
+		"--model", codexModel,
+		"--config", fmt.Sprintf(`model_reasoning_effort=%q`, codexReasoningEffort),
+		"--output-last-message", outputPath,
+		"--cd", repoDir,
+		"-",
 	}
-	if maxCost > 0 {
-		args = append(args, "--max-budget-usd", fmt.Sprintf("%.4f", maxCost))
-	}
-	args = append(args, userMessage)
 
-	cmd := exec.CommandContext(ctx, "claude", args...)
-	cmd.Stdin = bytes.NewReader(diff)
+	input := prompt + "\n\n" + userMessage + "\n\nPull request diff:\n\n" + string(diff)
+	cmd := exec.CommandContext(ctx, "codex", args...)
+	cmd.Stdin = strings.NewReader(input)
 	cmd.Dir = repoDir
 
-	var stdoutBuf, stderrBuf bytes.Buffer
-	cmd.Stdout = &stdoutBuf
+	var stderrBuf bytes.Buffer
 	cmd.Stderr = &stderrBuf
-	if runErr := cmd.Run(); runErr != nil {
+	startedAt := time.Now()
+	runErr := cmd.Run()
+	durationMs = int(time.Since(startedAt).Milliseconds())
+	if runErr != nil {
 		if ctx.Err() == context.DeadlineExceeded {
-			return "", 0, 0, fmt.Errorf("Claude timed out")
+			return "", 0, durationMs, errors.New("Codex timed out")
 		}
 		if ctx.Err() == context.Canceled {
-			return "", 0, 0, fmt.Errorf("cancelled")
+			return "", 0, durationMs, errors.New("cancelled")
 		}
 		errMsg := strings.TrimSpace(stderrBuf.String())
-		if errMsg == "" {
-			// Try to extract a meaningful error from stream-json output
-			// instead of dumping all the raw JSON (which includes hook events).
-			errMsg = extractStreamError(stdoutBuf.String())
+		if len(errMsg) > 1500 {
+			errMsg = "..." + errMsg[len(errMsg)-1500:]
 		}
 		if errMsg == "" {
-			// Last resort: include exit code + raw output for debugging.
-			// Show the LAST 1500 chars (tail) which is where errors appear,
-			// after hook events.
-			raw := strings.TrimSpace(stdoutBuf.String())
-			stderr := strings.TrimSpace(stderrBuf.String())
-			if len(raw) > 1500 {
-				raw = "..." + raw[len(raw)-1500:]
-			}
-			if stderr != "" {
-				raw = raw + " | stderr: " + stderr
-			}
-			if raw != "" {
-				errMsg = fmt.Sprintf("%v — %s", runErr, raw)
-			} else {
-				errMsg = fmt.Sprintf("%v (no output from Claude CLI)", runErr)
-			}
+			errMsg = runErr.Error()
 		}
-		return "", 0, 0, fmt.Errorf("%s", errMsg)
+		return "", 0, durationMs, fmt.Errorf("Codex CLI failed: %s", errMsg)
 	}
 
-	// Parse stream-json: line-delimited JSON with "assistant" and "result" events.
-	var textParts []string
-	scanner := bufio.NewScanner(&stdoutBuf)
-	scanner.Buffer(make([]byte, 0, 64*1024), 50*1024*1024)
-
-	for scanner.Scan() {
-		var event streamEvent
-		if json.Unmarshal(scanner.Bytes(), &event) != nil {
-			continue
-		}
-		switch event.Type {
-		case "assistant":
-			for _, block := range event.Message.Content {
-				if block.Type == "text" {
-					textParts = append(textParts, block.Text)
-				}
-			}
-		case "result":
-			if event.IsError {
-				errText := event.Result
-				if errText == "" {
-					errText = "unknown Claude error"
-				}
-				return "", 0, 0, fmt.Errorf("%s", extractClaudeError(errText))
-			}
-			cost = event.TotalCost
-			durationMs = int(event.DurationMs)
-			// Fallback: use result field if populated (future CLI fix).
-			if event.Result != "" && len(textParts) == 0 {
-				textParts = append(textParts, event.Result)
-			}
-		}
+	result, err := os.ReadFile(outputPath)
+	if err != nil {
+		return "", 0, durationMs, fmt.Errorf("read Codex response: %w", err)
+	}
+	review = strings.TrimSpace(string(result))
+	if review == "" {
+		return "", 0, durationMs, errors.New("Codex CLI returned an empty response")
 	}
 
-	return strings.Join(textParts, ""), cost, durationMs, nil
+	return review, 0, durationMs, nil
 }
 
 // CancelAIReview cancels a running AI review.
@@ -660,7 +522,7 @@ func (s *WorkspaceService) getDescriptionPrompt() string {
 	return prompt
 }
 
-// StartGenerateDescription kicks off an async Claude description generation for a PR.
+// StartGenerateDescription kicks off an async Codex description generation for a PR.
 // It emits Wails events: "description:started", "description:result", "description:error".
 func (s *WorkspaceService) StartGenerateDescription(repoOwner, repoName string, prNumber int) error {
 	if s.ctx == nil {
@@ -671,8 +533,8 @@ func (s *WorkspaceService) StartGenerateDescription(repoOwner, repoName string, 
 		return errors.New("the GitHub CLI (gh) is not installed — install it from https://cli.github.com")
 	}
 
-	if !gitutil.IsClaudeInstalled() {
-		return errors.New("the Claude CLI is not installed — install it from https://docs.anthropic.com/en/docs/claude-code/overview")
+	if !gitutil.IsCodexInstalled() {
+		return fmt.Errorf("the Codex CLI is not installed — install it from %s", codexInstallURL)
 	}
 
 	repo, err := s.db.GetTrackedRepoByOwnerName(repoOwner, repoName)
@@ -681,8 +543,6 @@ func (s *WorkspaceService) StartGenerateDescription(repoOwner, repoName string, 
 	}
 
 	prompt := s.getDescriptionPrompt()
-	maxCost := s.getDescriptionMaxCost()
-
 	// Cancel any existing description generation.
 	s.muDesc.Lock()
 	if s.cancelDescription != nil {
@@ -719,11 +579,11 @@ func (s *WorkspaceService) StartGenerateDescription(repoOwner, repoName string, 
 			return
 		}
 
-		// 2. Run Claude with the description prompt.
-		descriptionText, cost, durationMs, err := s.runClaude(ctx, repo.LocalPath, diff, prompt, maxCost, "Generate a description for this pull request diff:")
+		// 2. Run Codex with the description prompt.
+		descriptionText, cost, durationMs, err := s.runCodex(ctx, repo.LocalPath, diff, prompt, "Generate a description for this pull request diff:")
 
 		if ctx.Err() == context.DeadlineExceeded {
-			wailsRuntime.EventsEmit(appCtx, "description:error", map[string]any{"error": "Claude description generation timed out (3 minute limit)"})
+			wailsRuntime.EventsEmit(appCtx, "description:error", map[string]any{"error": "Codex description generation timed out (3 minute limit)"})
 			return
 		}
 		if err != nil {
@@ -801,7 +661,7 @@ func (s *WorkspaceService) getTitlePrompt() string {
 	return prompt
 }
 
-// StartGenerateTitle kicks off an async Claude title generation for a PR.
+// StartGenerateTitle kicks off an async Codex title generation for a PR.
 // It emits Wails events: "title:started", "title:result", "title:error".
 func (s *WorkspaceService) StartGenerateTitle(repoOwner, repoName string, prNumber int, branchName string) error {
 	if s.ctx == nil {
@@ -812,8 +672,8 @@ func (s *WorkspaceService) StartGenerateTitle(repoOwner, repoName string, prNumb
 		return errors.New("the GitHub CLI (gh) is not installed — install it from https://cli.github.com")
 	}
 
-	if !gitutil.IsClaudeInstalled() {
-		return errors.New("the Claude CLI is not installed — install it from https://docs.anthropic.com/en/docs/claude-code/overview")
+	if !gitutil.IsCodexInstalled() {
+		return fmt.Errorf("the Codex CLI is not installed — install it from %s", codexInstallURL)
 	}
 
 	repo, err := s.db.GetTrackedRepoByOwnerName(repoOwner, repoName)
@@ -822,8 +682,6 @@ func (s *WorkspaceService) StartGenerateTitle(repoOwner, repoName string, prNumb
 	}
 
 	prompt := s.getTitlePrompt()
-	maxCost := s.getDescriptionMaxCost() // reuse description max cost for title generation
-
 	// Cancel any existing title generation.
 	s.muTitle.Lock()
 	if s.cancelTitle != nil {
@@ -860,11 +718,11 @@ func (s *WorkspaceService) StartGenerateTitle(repoOwner, repoName string, prNumb
 			return
 		}
 
-		// 2. Run Claude with the title prompt.
-		titleText, _, _, err := s.runClaude(ctx, repo.LocalPath, diff, prompt, maxCost, "Generate a short concise title for this pull request diff:")
+		// 2. Run Codex with the title prompt.
+		titleText, _, _, err := s.runCodex(ctx, repo.LocalPath, diff, prompt, "Generate a short concise title for this pull request diff:")
 
 		if ctx.Err() == context.DeadlineExceeded {
-			wailsRuntime.EventsEmit(appCtx, "title:error", map[string]any{"error": "Claude title generation timed out (3 minute limit)"})
+			wailsRuntime.EventsEmit(appCtx, "title:error", map[string]any{"error": "Codex title generation timed out (3 minute limit)"})
 			return
 		}
 		if err != nil {
@@ -955,7 +813,7 @@ func (s *WorkspaceService) DeleteCodeTour(prNodeID string) error {
 	return s.db.DeleteCodeTour(prNodeID)
 }
 
-// StartCodeTour kicks off an async Claude code tour generation for a PR.
+// StartCodeTour kicks off an async Codex code tour generation for a PR.
 // It emits Wails events: "tour:started", "tour:result", "tour:error".
 func (s *WorkspaceService) StartCodeTour(repoOwner, repoName string, prNumber int, prNodeID string) error {
 	if s.ctx == nil {
@@ -966,16 +824,14 @@ func (s *WorkspaceService) StartCodeTour(repoOwner, repoName string, prNumber in
 		return errors.New("the GitHub CLI (gh) is not installed — install it from https://cli.github.com")
 	}
 
-	if !gitutil.IsClaudeInstalled() {
-		return errors.New("the Claude CLI is not installed — install it from https://docs.anthropic.com/en/docs/claude-code/overview")
+	if !gitutil.IsCodexInstalled() {
+		return fmt.Errorf("the Codex CLI is not installed — install it from %s", codexInstallURL)
 	}
 
 	repo, err := s.db.GetTrackedRepoByOwnerName(repoOwner, repoName)
 	if err != nil {
 		return fmt.Errorf("repository %s/%s is not tracked locally", repoOwner, repoName)
 	}
-
-	maxCost := s.getMaxCost()
 
 	// Cancel any existing tour.
 	s.muTour.Lock()
@@ -1014,12 +870,12 @@ func (s *WorkspaceService) StartCodeTour(repoOwner, repoName string, prNumber in
 			return
 		}
 
-		// 2. Run Claude with the tour prompt.
-		tourText, cost, durationMs, err := s.runClaude(ctx, repo.LocalPath, diff, defaultTourPrompt, maxCost, "Generate a guided code tour for this pull request diff:")
+		// 2. Run Codex with the tour prompt.
+		tourText, cost, durationMs, err := s.runCodex(ctx, repo.LocalPath, diff, defaultTourPrompt, "Generate a guided code tour for this pull request diff:")
 
 		if ctx.Err() != nil {
 			if ctx.Err() == context.DeadlineExceeded {
-				wailsRuntime.EventsEmit(appCtx, "tour:error", map[string]any{"error": "Claude code tour timed out (8 minute limit)"})
+				wailsRuntime.EventsEmit(appCtx, "tour:error", map[string]any{"error": "Codex code tour timed out (8 minute limit)"})
 			}
 			// If cancelled, silently stop — user initiated.
 			return
@@ -1032,7 +888,7 @@ func (s *WorkspaceService) StartCodeTour(repoOwner, repoName string, prNumber in
 		// 3. Extract JSON from the response.
 		tourText = extractJSON(tourText)
 		if tourText == "" {
-			wailsRuntime.EventsEmit(appCtx, "tour:error", map[string]any{"error": "Claude returned invalid JSON for the code tour"})
+			wailsRuntime.EventsEmit(appCtx, "tour:error", map[string]any{"error": "Codex returned invalid JSON for the code tour"})
 			return
 		}
 
@@ -1198,7 +1054,7 @@ func (s *WorkspaceService) DeleteAISummary(prNodeID string) error {
 	return s.db.DeleteAISummary(prNodeID)
 }
 
-// StartAISummary kicks off an async Claude summary generation for a PR.
+// StartAISummary kicks off an async Codex summary generation for a PR.
 // It emits Wails events: "summary:started", "summary:result", "summary:error".
 func (s *WorkspaceService) StartAISummary(repoOwner, repoName string, prNumber int, prNodeID string) error {
 	if s.ctx == nil {
@@ -1209,16 +1065,14 @@ func (s *WorkspaceService) StartAISummary(repoOwner, repoName string, prNumber i
 		return errors.New("the GitHub CLI (gh) is not installed")
 	}
 
-	if !gitutil.IsClaudeInstalled() {
-		return errors.New("the Claude CLI is not installed")
+	if !gitutil.IsCodexInstalled() {
+		return fmt.Errorf("the Codex CLI is not installed — install it from %s", codexInstallURL)
 	}
 
 	repo, err := s.db.GetTrackedRepoByOwnerName(repoOwner, repoName)
 	if err != nil {
 		return fmt.Errorf("repository %s/%s is not tracked locally", repoOwner, repoName)
 	}
-
-	maxCost := s.getDescriptionMaxCost()
 
 	// Cancel any existing summary generation.
 	s.muSummary.Lock()
@@ -1256,10 +1110,10 @@ func (s *WorkspaceService) StartAISummary(repoOwner, repoName string, prNumber i
 			return
 		}
 
-		summaryText, cost, durationMs, err := s.runClaude(ctx, repo.LocalPath, diff, defaultSummaryPrompt, maxCost, "Write a brief TL;DR summary of this pull request diff:")
+		summaryText, cost, durationMs, err := s.runCodex(ctx, repo.LocalPath, diff, defaultSummaryPrompt, "Write a brief TL;DR summary of this pull request diff:")
 
 		if ctx.Err() == context.DeadlineExceeded {
-			wailsRuntime.EventsEmit(appCtx, "summary:error", map[string]any{"error": "Claude summary timed out (2 minute limit)"})
+			wailsRuntime.EventsEmit(appCtx, "summary:error", map[string]any{"error": "Codex summary timed out (2 minute limit)"})
 			return
 		}
 		if err != nil {

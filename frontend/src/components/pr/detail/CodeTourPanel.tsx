@@ -479,7 +479,7 @@ export function CodeTourPanel({
         </p>
         <p className="text-xs text-muted-foreground">
           <code className="rounded bg-muted px-1 py-0.5 text-xs">gh</code> and{" "}
-          <code className="rounded bg-muted px-1 py-0.5 text-xs">claude</code> CLI must be installed and on PATH.
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">codex</code> CLI must be installed and on PATH.
         </p>
       </div>
     );

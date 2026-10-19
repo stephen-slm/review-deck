@@ -74,8 +74,8 @@ func IsGhInstalled() bool {
 	return err == nil
 }
 
-// IsClaudeInstalled returns true if the `claude` CLI is available on the PATH.
-func IsClaudeInstalled() bool {
-	_, err := exec.LookPath("claude")
+// IsCodexInstalled returns true if the `codex` CLI is available on the PATH.
+func IsCodexInstalled() bool {
+	_, err := exec.LookPath("codex")
 	return err == nil
 }

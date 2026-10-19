@@ -143,7 +143,7 @@ export const PRDetailPage = memo(function PRDetailPage() {
   const vimSelectedIndex = useVimStore((s) => s.selectedIndex);
   const commitListRef = useRef<HTMLUListElement>(null);
 
-  // Workspace: tool availability, checkout state, current branch, Claude review
+  // Workspace: tool availability, checkout state, current branch, Codex review
   const { addToast } = useToast();
   const repos = useRepoStore((s) => s.repos);
   const [toolAvailability, setToolAvailability] = useState<services.ToolAvailability | null>(null);
@@ -820,7 +820,7 @@ export const PRDetailPage = memo(function PRDetailPage() {
 
     if (activeTab === "description") {
       actions.onOpenExternal = () => { if (pr) BrowserOpenURL(pr.url); };
-      if (hasLocalPath && toolAvailability?.gh && toolAvailability?.claude) {
+      if (hasLocalPath && toolAvailability?.gh && toolAvailability?.codex) {
         actions.onGenerate = () => { if (!descGenerating) handleGenerateDescription(); };
         actions.onGenerateTitle = () => { if (!titleGenerating) handleGenerateTitle(); };
       }
@@ -854,7 +854,7 @@ export const PRDetailPage = memo(function PRDetailPage() {
         const scrollEl = document.getElementById("scroll-region");
         actions.onMoveDown = () => scrollEl?.scrollBy(0, 150);
         actions.onMoveUp = () => scrollEl?.scrollBy(0, -150);
-        if (hasLocalPath && toolAvailability?.gh && toolAvailability?.claude) {
+        if (hasLocalPath && toolAvailability?.gh && toolAvailability?.codex) {
           actions.onOpen = () => { if (!descGenerating) handleGenerateDescription(); };
         }
       }
@@ -1085,7 +1085,7 @@ export const PRDetailPage = memo(function PRDetailPage() {
                   <h3 className="text-sm font-semibold text-foreground">
                     Description
                   </h3>
-                  {hasLocalPath && toolAvailability?.gh && toolAvailability?.claude && (
+                  {hasLocalPath && toolAvailability?.gh && toolAvailability?.codex && (
                     <div className="flex items-center gap-1.5">
                       {summaryGenerating ? (
                         <button
@@ -1609,7 +1609,7 @@ export const PRDetailPage = memo(function PRDetailPage() {
               result={aiResult}
               error={aiError}
               hasLocalPath={hasLocalPath}
-              hasTools={!!toolAvailability?.gh && !!toolAvailability?.claude}
+              hasTools={!!toolAvailability?.gh && !!toolAvailability?.codex}
               onStart={handleStartAIReview}
               onCancel={handleCancelAIReview}
             />
@@ -1623,7 +1623,7 @@ export const PRDetailPage = memo(function PRDetailPage() {
               cost={tourMeta.cost}
               duration={tourMeta.duration}
               hasLocalPath={hasLocalPath}
-              hasTools={!!toolAvailability?.gh && !!toolAvailability?.claude}
+              hasTools={!!toolAvailability?.gh && !!toolAvailability?.codex}
               prFiles={prFiles}
               owner={pr.repoOwner}
               repo={pr.repoName}
@@ -1724,12 +1724,12 @@ export const PRDetailPage = memo(function PRDetailPage() {
                   </button>
                   <button
                     onClick={() => { handleStartAIReview(); setActiveTab("ai-review"); }}
-                    disabled={aiReviewing || !toolAvailability?.claude || !toolAvailability?.gh}
+                    disabled={aiReviewing || !toolAvailability?.codex || !toolAvailability?.gh}
                     title={
                       !toolAvailability?.gh
                         ? "gh CLI not installed"
-                        : !toolAvailability?.claude
-                          ? "Claude CLI not installed"
+                        : !toolAvailability?.codex
+                          ? "Codex CLI not installed"
                           : aiReviewing
                             ? "Review in progress..."
                             : "Start AI code review"
@@ -1875,4 +1875,3 @@ export const PRDetailPage = memo(function PRDetailPage() {
     </div>
   );
 });
-

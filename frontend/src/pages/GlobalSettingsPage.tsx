@@ -23,7 +23,7 @@ const globalTabs: TabDef[] = [
 
 export function GlobalSettingsPage() {
   const { isAuthenticated, user, error, login, logout, clearError } = useAuthStore();
-  const { theme, loadTheme, setTheme, cacheTTLMinutes, loadCacheTTL, setCacheTTL, pollIntervalMinutes, loadPollInterval, setPollInterval, prRefreshIntervalSeconds, loadPRRefreshInterval, setPRRefreshInterval, aiReviewPrompt, loadAiReviewPrompt, setAiReviewPrompt, aiMaxCost, loadAiMaxCost, setAiMaxCost, aiDescriptionPrompt, loadAiDescriptionPrompt, setAiDescriptionPrompt, aiDescriptionMaxCost, loadAiDescriptionMaxCost, setAiDescriptionMaxCost, aiTitlePrompt, loadAiTitlePrompt, setAiTitlePrompt, aiMaxTurns, loadAiMaxTurns, setAiMaxTurns, prSizeThresholds, loadPRSizeThresholds, setPRSizeThresholds, prPageSize, loadPRPageSize, setPRPageSize } = useSettingsStore();
+  const { theme, loadTheme, setTheme, cacheTTLMinutes, loadCacheTTL, setCacheTTL, pollIntervalMinutes, loadPollInterval, setPollInterval, prRefreshIntervalSeconds, loadPRRefreshInterval, setPRRefreshInterval, aiReviewPrompt, loadAiReviewPrompt, setAiReviewPrompt, aiReviewTimeoutMinutes, loadAiReviewTimeout, setAiReviewTimeout, aiDescriptionPrompt, loadAiDescriptionPrompt, setAiDescriptionPrompt, aiTitlePrompt, loadAiTitlePrompt, setAiTitlePrompt, prSizeThresholds, loadPRSizeThresholds, setPRSizeThresholds, prPageSize, loadPRPageSize, setPRPageSize } = useSettingsStore();
   const { loadRepos } = useRepoStore();
 
   const [activeTab, setActiveTab] = useState<GlobalTab>("general");
@@ -37,15 +37,13 @@ export function GlobalSettingsPage() {
     loadPollInterval();
     loadPRRefreshInterval();
     loadAiReviewPrompt();
-    loadAiMaxCost();
+    loadAiReviewTimeout();
     loadAiDescriptionPrompt();
-    loadAiDescriptionMaxCost();
     loadAiTitlePrompt();
-    loadAiMaxTurns();
     loadPRSizeThresholds();
     loadPRPageSize();
     loadRepos();
-  }, [loadTheme, loadCacheTTL, loadPollInterval, loadPRRefreshInterval, loadAiReviewPrompt, loadAiMaxCost, loadAiDescriptionPrompt, loadAiDescriptionMaxCost, loadAiTitlePrompt, loadAiMaxTurns, loadPRSizeThresholds, loadPRPageSize, loadRepos]);
+  }, [loadTheme, loadCacheTTL, loadPollInterval, loadPRRefreshInterval, loadAiReviewPrompt, loadAiReviewTimeout, loadAiDescriptionPrompt, loadAiTitlePrompt, loadPRSizeThresholds, loadPRPageSize, loadRepos]);
 
   // Register vim keybindings: j/k scroll, h/l and 1-3 switch tabs.
   useEffect(() => {
@@ -435,6 +433,43 @@ export function GlobalSettingsPage() {
               </p>
 
               <div className="rounded-lg border border-border bg-card p-3 space-y-4">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <label htmlFor="ai-review-timeout" className="text-sm font-medium text-foreground">
+                      Review timeout
+                    </label>
+                    <p id="ai-review-timeout-help" className="mt-0.5 text-xs text-muted-foreground">
+                      Maximum review time, from 1 to 60 minutes. Default: 5 minutes.
+                      Changes apply to the next review.
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <input
+                      id="ai-review-timeout"
+                      type="number"
+                      min={1}
+                      max={60}
+                      step={1}
+                      key={aiReviewTimeoutMinutes}
+                      defaultValue={aiReviewTimeoutMinutes}
+                      aria-describedby="ai-review-timeout-help"
+                      onBlur={(e) => {
+                        const minutes = e.currentTarget.valueAsNumber;
+                        if (Number.isInteger(minutes) && minutes >= 1 && minutes <= 60) {
+                          setAiReviewTimeout(minutes);
+                        } else {
+                          e.currentTarget.value = String(aiReviewTimeoutMinutes);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") e.currentTarget.blur();
+                      }}
+                      className="w-20 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                    />
+                    <span className="text-xs text-muted-foreground">minutes</span>
+                  </div>
+                </div>
+
                 {/* Prompt textarea */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
@@ -468,29 +503,6 @@ export function GlobalSettingsPage() {
                   </p>
                 </div>
 
-                {/* Max cost */}
-                <div className="flex items-center justify-between border-t border-border pt-4">
-                  <div>
-                    <p className="text-sm font-medium text-foreground">
-                      Max cost per review
-                    </p>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      Maximum USD cost for a single AI review. Set to 0 or leave empty for no limit.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm text-muted-foreground">$</span>
-                    <input
-                      type="number"
-                      min={0}
-                      step={0.01}
-                      value={aiMaxCost}
-                      onChange={(e) => setAiMaxCost(e.target.value)}
-                      placeholder="0.00"
-                      className="w-20 rounded-md border border-input bg-background px-2 py-1 text-right text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                    />
-                  </div>
-                </div>
               </div>
             </section>
 
@@ -538,29 +550,6 @@ export function GlobalSettingsPage() {
                   </p>
                 </div>
 
-                {/* Max cost for description generation */}
-                <div className="flex items-center justify-between border-t border-border pt-4">
-                  <div>
-                    <p className="text-sm font-medium text-foreground">
-                      Max cost per description
-                    </p>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      Maximum USD cost for a single description generation. Set to 0 or leave empty for no limit.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm text-muted-foreground">$</span>
-                    <input
-                      type="number"
-                      min={0}
-                      step={0.01}
-                      value={aiDescriptionMaxCost}
-                      onChange={(e) => setAiDescriptionMaxCost(e.target.value)}
-                      placeholder="0.00"
-                      className="w-20 rounded-md border border-input bg-background px-2 py-1 text-right text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                    />
-                  </div>
-                </div>
               </div>
             </section>
 
@@ -610,32 +599,25 @@ export function GlobalSettingsPage() {
               </div>
             </section>
 
-            {/* Claude CLI Max Turns */}
+            {/* Codex CLI configuration */}
             <section className="space-y-4">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-5 w-5 text-muted-foreground" />
-                <h3 className="text-lg font-semibold">Claude CLI</h3>
+                <h3 className="text-lg font-semibold">Codex CLI</h3>
               </div>
               <div className="rounded-lg border border-border bg-card p-3">
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-sm font-medium text-foreground">
-                      Max turns
+                      Default execution profile
                     </p>
                     <p className="mt-0.5 text-xs text-muted-foreground">
-                      Maximum back-and-forth cycles Claude can use per request. Higher values let Claude use more tools but cost more. Default is 20.
+                      AI tasks run with GPT-5.6 Sol at high reasoning effort in an ephemeral, read-only session.
                     </p>
                   </div>
-                  <input
-                    type="number"
-                    min={1}
-                    max={100}
-                    step={1}
-                    value={aiMaxTurns}
-                    onChange={(e) => setAiMaxTurns(e.target.value)}
-                    placeholder="20"
-                    className="w-20 rounded-md border border-input bg-background px-2 py-1 text-right text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                  />
+                  <code className="rounded bg-muted px-2 py-1 text-xs text-foreground">
+                    SOL · HIGH
+                  </code>
                 </div>
               </div>
             </section>

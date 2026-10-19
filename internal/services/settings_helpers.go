@@ -30,6 +30,19 @@ func reviewMaxAgeDays(db *storage.DB) int {
 	return min(days, 90)
 }
 
+// aiReviewTimeout returns the configured review limit in minutes, defaulting to five.
+func aiReviewTimeout(db *storage.DB) time.Duration {
+	val, err := db.GetSetting("ai_review_timeout_minutes")
+	if err != nil {
+		return 5 * time.Minute
+	}
+	minutes, err := strconv.Atoi(val)
+	if err != nil || minutes < 1 {
+		return 5 * time.Minute
+	}
+	return time.Duration(min(minutes, 60)) * time.Minute
+}
+
 // reviewSince returns the cutoff time for review-related queries based on the
 // review_max_age_days setting.
 func reviewSince(db *storage.DB) time.Time {

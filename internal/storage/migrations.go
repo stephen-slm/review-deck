@@ -180,7 +180,7 @@ var migrations = []string{
 
 	CREATE INDEX IF NOT EXISTS idx_tracked_repos_owner ON tracked_repos(repo_owner);`,
 
-	// Migration 9: AI review cache (Claude code review results, TTL 7 days).
+	// Migration 9: AI review cache (Codex code review results, TTL 7 days).
 	`CREATE TABLE IF NOT EXISTS ai_reviews (
 		id           INTEGER PRIMARY KEY AUTOINCREMENT,
 		pr_node_id   TEXT NOT NULL,
@@ -197,7 +197,7 @@ var migrations = []string{
 	CREATE INDEX IF NOT EXISTS idx_ai_reviews_pr ON ai_reviews(pr_node_id);
 	CREATE INDEX IF NOT EXISTS idx_ai_reviews_repo ON ai_reviews(repo_owner, repo_name);`,
 
-	// Migration 10: Per-repo default AI agent (claude, codex). Empty = global default.
+	// Migration 10: Legacy per-repo AI agent selection. Empty = global default.
 	`ALTER TABLE tracked_repos ADD COLUMN ai_agent TEXT NOT NULL DEFAULT '';`,
 
 	// Migration 11: Cached repo labels (persisted across restarts).

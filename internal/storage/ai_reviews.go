@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// AIReview represents a cached Claude AI review for a pull request.
+// AIReview represents a cached Codex AI review for a pull request.
 type AIReview struct {
 	ID         int       `json:"id"`
 	PRNodeID   string    `json:"pr_node_id"`

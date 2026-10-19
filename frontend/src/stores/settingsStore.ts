@@ -28,6 +28,7 @@ const DEFAULT_THEME: ThemeChoice = "system";
 const DEFAULT_CACHE_TTL_MINUTES = 5;
 const DEFAULT_POLL_INTERVAL_MINUTES = 5;
 const DEFAULT_PR_REFRESH_INTERVAL_SECONDS = 30;
+const DEFAULT_AI_REVIEW_TIMEOUT_MINUTES = 5;
 
 const DEFAULT_FILTERED_COMMENT_USERS = ["copilot-pull-request-reviewer[bot]", "github-actions[bot]"];
 const DEFAULT_FILTERED_REVIEW_USERS = ["copilot-pull-request-reviewer[bot]", "github-actions[bot]"];
@@ -108,30 +109,20 @@ interface SettingsState {
   loadAiReviewPrompt: () => Promise<void>;
   setAiReviewPrompt: (prompt: string) => Promise<void>;
 
-  /** Max cost per AI review in USD (0 = unlimited) */
-  aiMaxCost: string;
-  loadAiMaxCost: () => Promise<void>;
-  setAiMaxCost: (cost: string) => Promise<void>;
+  /** Maximum time for an AI review, in minutes. */
+  aiReviewTimeoutMinutes: number;
+  loadAiReviewTimeout: () => Promise<void>;
+  setAiReviewTimeout: (minutes: number) => Promise<void>;
 
   /** Custom AI description generation prompt (empty = use default) */
   aiDescriptionPrompt: string;
   loadAiDescriptionPrompt: () => Promise<void>;
   setAiDescriptionPrompt: (prompt: string) => Promise<void>;
 
-  /** Max cost per AI description generation in USD (0 = unlimited) */
-  aiDescriptionMaxCost: string;
-  loadAiDescriptionMaxCost: () => Promise<void>;
-  setAiDescriptionMaxCost: (cost: string) => Promise<void>;
-
   /** Custom AI title generation prompt (empty = use default) */
   aiTitlePrompt: string;
   loadAiTitlePrompt: () => Promise<void>;
   setAiTitlePrompt: (prompt: string) => Promise<void>;
-
-  /** Max turns for Claude CLI (default 20) */
-  aiMaxTurns: string;
-  loadAiMaxTurns: () => Promise<void>;
-  setAiMaxTurns: (turns: string) => Promise<void>;
 
   /** Configurable thresholds that define PR size buckets (S / M / L / XL / XXL). */
   prSizeThresholds: PRSizeThresholds;
@@ -516,6 +507,27 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ sourceBasePath: path });
   },
 
+  aiReviewTimeoutMinutes: DEFAULT_AI_REVIEW_TIMEOUT_MINUTES,
+  loadAiReviewTimeout: async () => {
+    let minutes = DEFAULT_AI_REVIEW_TIMEOUT_MINUTES;
+    try {
+      const val = await GetSetting("ai_review_timeout_minutes");
+      const parsed = Number(val);
+      if (Number.isSafeInteger(parsed) && parsed >= 1) {
+        minutes = Math.min(60, parsed);
+      }
+    } catch {
+      // Setting doesn't exist yet — use default.
+    }
+    set({ aiReviewTimeoutMinutes: minutes });
+  },
+  setAiReviewTimeout: async (minutes: number) => {
+    if (!Number.isFinite(minutes)) return;
+    const clamped = Math.max(1, Math.min(60, Math.round(minutes)));
+    await SetSetting("ai_review_timeout_minutes", String(clamped));
+    set({ aiReviewTimeoutMinutes: clamped });
+  },
+
   aiReviewPrompt: "",
   loadAiReviewPrompt: async () => {
     try {
@@ -533,20 +545,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       await SetSetting("ai_review_prompt", prompt);
     }
     set({ aiReviewPrompt: prompt });
-  },
-
-  aiMaxCost: "",
-  loadAiMaxCost: async () => {
-    try {
-      const val = await GetSetting("ai_max_cost");
-      set({ aiMaxCost: val || "" });
-    } catch {
-      set({ aiMaxCost: "" });
-    }
-  },
-  setAiMaxCost: async (cost: string) => {
-    await SetSetting("ai_max_cost", cost);
-    set({ aiMaxCost: cost });
   },
 
   aiDescriptionPrompt: "",
@@ -567,20 +565,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ aiDescriptionPrompt: prompt });
   },
 
-  aiDescriptionMaxCost: "",
-  loadAiDescriptionMaxCost: async () => {
-    try {
-      const val = await GetSetting("ai_description_max_cost");
-      set({ aiDescriptionMaxCost: val || "" });
-    } catch {
-      set({ aiDescriptionMaxCost: "" });
-    }
-  },
-  setAiDescriptionMaxCost: async (cost: string) => {
-    await SetSetting("ai_description_max_cost", cost);
-    set({ aiDescriptionMaxCost: cost });
-  },
-
   aiTitlePrompt: "",
   loadAiTitlePrompt: async () => {
     try {
@@ -597,20 +581,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       await SetSetting("ai_title_prompt", prompt);
     }
     set({ aiTitlePrompt: prompt });
-  },
-
-  aiMaxTurns: "",
-  loadAiMaxTurns: async () => {
-    try {
-      const val = await GetSetting("ai_max_turns");
-      set({ aiMaxTurns: val || "" });
-    } catch {
-      set({ aiMaxTurns: "" });
-    }
-  },
-  setAiMaxTurns: async (turns: string) => {
-    await SetSetting("ai_max_turns", turns);
-    set({ aiMaxTurns: turns });
   },
 
   loadPRSizeThresholds: async () => {

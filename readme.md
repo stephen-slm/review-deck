@@ -95,13 +95,13 @@ Vim-style keybindings throughout the app. Press `?` to see all available shortcu
 
 ### AI Integration
 
-Powered by the [Claude CLI](https://docs.anthropic.com/en/docs/claude-cli) and [GitHub CLI](https://cli.github.com/):
+Powered by the [Codex CLI](https://developers.openai.com/codex/cli/) and [GitHub CLI](https://cli.github.com/). AI tasks use GPT-5.6 Sol with high reasoning effort by default:
 
-- **AI Code Review** (`E`) — generates a detailed code review of the PR diff using Claude
+- **AI Code Review** (`E`) — generates a detailed code review of the PR diff using Codex
 - **AI Description** (`D`) — generates a PR description from the diff and commits, with one-click apply to GitHub
 - **AI Title** (`H`) — generates a concise PR title, with one-click apply to GitHub. Auto-prepends ticket prefix from branch name (e.g. `JIRA-123`)
 - Generated title/description action buttons (Regenerate, Discard, Apply) are navigable via `j`/`k` and `Enter`
-- Configurable prompts and cost limits in Global Settings
+- Configurable prompts in Global Settings
 - Review results are cached locally with a 7-day TTL
 
 ### Flagged PR Rules
@@ -168,7 +168,7 @@ Configure rules in Settings to flag PRs that need extra attention:
 
 For AI features:
 - [GitHub CLI](https://cli.github.com/) (`gh`) — installed and available on PATH
-- [Claude CLI](https://docs.anthropic.com/en/docs/claude-cli) (`claude`) — installed and available on PATH
+- [Codex CLI](https://developers.openai.com/codex/cli/) (`codex`) — installed, signed in, and available on PATH
 
 ## Development
 
@@ -318,4 +318,4 @@ review-deck/
 | Icons | [Lucide](https://lucide.dev/) |
 | Markdown | react-markdown, remark-gfm, rehype-raw |
 | GitHub API | GraphQL v4 ([shurcooL/githubv4](https://github.com/shurcooL/githubv4)) + REST ([go-github](https://github.com/google/go-github)) |
-| AI | [Claude CLI](https://docs.anthropic.com/en/docs/claude-cli), [GitHub CLI](https://cli.github.com/) |
+| AI | [Codex CLI](https://developers.openai.com/codex/cli/), [GitHub CLI](https://cli.github.com/) |

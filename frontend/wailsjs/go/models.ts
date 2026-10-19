@@ -649,7 +649,7 @@ export namespace services {
 	}
 	export class ToolAvailability {
 	    gh: boolean;
-	    claude: boolean;
+	    codex: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new ToolAvailability(source);
@@ -658,7 +658,7 @@ export namespace services {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.gh = source["gh"];
-	        this.claude = source["claude"];
+	        this.codex = source["codex"];
 	    }
 	}
 
