@@ -58,11 +58,16 @@ A clear 1-3 sentence summary of what this PR does and why.
 
 ## Changes
 - Bulleted list of the key changes made, grouped logically.
+- Separate every bullet point with a blank line so each renders on its own line.
 
 ## Testing
 - Brief notes on how the changes should be tested, or what was tested.
 
-Be concise but thorough. Focus on the "what" and "why", not line-by-line details. Output ONLY the markdown description — no preamble, no wrapping code fences.`
+Be concise but thorough. Focus on the "what" and "why", not line-by-line details. Output ONLY the markdown description — no preamble, no wrapping code fences.
+
+IMPORTANT: Use "## Summary" exactly, without an "[AI]" suffix.
+Every other top-level markdown header must include an "[AI]" suffix to indicate AI-generated content.
+For example, "## Changes" becomes "## Changes [AI]".`
 
 // defaultTourPrompt is the system prompt for generating code tours.
 const defaultTourPrompt = `You are generating a code tour of a pull request for an engineer who already reads code. Be dense. Explain what the diff does NOT already show: why this change, what invariant it preserves, what it replaces, what non-obvious constraint it satisfies.
