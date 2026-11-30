@@ -1,6 +1,6 @@
 # Open Selected PRs with `o` — Implementation Plan
 
-> **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
+> **For Codex:** Implement this plan task-by-task.
 
 **Goal:** Make pressing `o` on the PR list open every selected PR in the browser when a multi-selection is active (visual range or picks), else open the single cursor row. Exit visual mode after a multi-open.
 
