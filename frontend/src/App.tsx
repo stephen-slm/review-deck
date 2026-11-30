@@ -44,6 +44,7 @@ function AppContent() {
     useSettingsStore.getState().loadFilterBots();
     useSettingsStore.getState().loadHideStackedPRs();
     useSettingsStore.getState().loadHideDraftPRs();
+    useSettingsStore.getState().loadReviewsJustMe();
     useSettingsStore.getState().loadFilteredCommentUsers();
     useSettingsStore.getState().loadFilteredReviewUsers();
     // Load repos for onboarding check.

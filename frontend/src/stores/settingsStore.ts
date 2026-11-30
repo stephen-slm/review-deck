@@ -38,6 +38,8 @@ interface SettingsState {
   filterBots: boolean;
   hideStackedPRs: boolean;
   hideDraftPRs: boolean;
+  reviewsJustMe: boolean;
+  reviewsJustMeLoaded: boolean;
   /** Usernames whose comments (issue comments & review threads) are filtered out on the PR detail page. */
   filteredCommentUsers: string[];
   /** Usernames whose reviews are filtered out on the PR detail page and whose PRs are hidden from the Reviews page. */
@@ -62,6 +64,8 @@ interface SettingsState {
   setHideStackedPRs: (enabled: boolean) => Promise<void>;
   loadHideDraftPRs: () => Promise<void>;
   setHideDraftPRs: (enabled: boolean) => Promise<void>;
+  loadReviewsJustMe: () => Promise<void>;
+  setReviewsJustMe: (enabled: boolean) => Promise<void>;
   loadFilteredCommentUsers: () => Promise<void>;
   setFilteredCommentUsers: (users: string[]) => Promise<void>;
   loadFilteredReviewUsers: () => Promise<void>;
@@ -145,6 +149,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   filterBots: false,
   hideStackedPRs: false,
   hideDraftPRs: false,
+  reviewsJustMe: false,
+  reviewsJustMeLoaded: false,
   filteredCommentUsers: DEFAULT_FILTERED_COMMENT_USERS,
   filteredReviewUsers: DEFAULT_FILTERED_REVIEW_USERS,
   theme: DEFAULT_THEME,
@@ -221,6 +227,20 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setHideDraftPRs: async (enabled: boolean) => {
     await SetSetting("hide_draft_prs", enabled ? "true" : "false");
     set({ hideDraftPRs: enabled });
+  },
+
+  loadReviewsJustMe: async () => {
+    try {
+      const val = await GetSetting("reviews_just_me");
+      set({ reviewsJustMe: val === "true", reviewsJustMeLoaded: true });
+    } catch {
+      set({ reviewsJustMe: false, reviewsJustMeLoaded: true });
+    }
+  },
+
+  setReviewsJustMe: async (enabled: boolean) => {
+    await SetSetting("reviews_just_me", enabled ? "true" : "false");
+    set({ reviewsJustMe: enabled, reviewsJustMeLoaded: true });
   },
 
   loadFilteredCommentUsers: async () => {

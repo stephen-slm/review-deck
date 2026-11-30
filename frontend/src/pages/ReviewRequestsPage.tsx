@@ -16,7 +16,7 @@ export function ReviewRequestsPage() {
   const { isAuthenticated, user } = useAuthStore();
   const isFlagged = useFlagStore((s) => s.isFlagged);
   const flagRules = useFlagStore((s) => s.rules);
-  const { loadAllPriorities, getPriorityNames, teamsByOrg, loadAllTeams, filteredReviewUsers, orgs } = useSettingsStore();
+  const { loadAllPriorities, getPriorityNames, teamsByOrg, loadAllTeams, filteredReviewUsers, orgs, reviewsJustMe, reviewsJustMeLoaded, setReviewsJustMe } = useSettingsStore();
   const {
     pages,
     isLoading,
@@ -29,17 +29,18 @@ export function ReviewRequestsPage() {
     appendNextPage,
   } = usePRStore();
 
-  const pg = pages.reviewRequests;
+  const reviewKey = reviewsJustMe ? "directReviewRequests" : "reviewRequests";
+  const pg = pages[reviewKey];
   const reviewedPg = pages.reviewedByMe;
-  const loading = isLoading.reviewRequests || isLoading.reviewedByMe;
+  const loading = !reviewsJustMeLoaded || isLoading[reviewKey] || (!reviewsJustMe && isLoading.reviewedByMe);
   const viewerLogin = user?.login;
 
   // --- Review Requests fetch ---
   const fetchRawReviewRequests = useCallback(
     async (pageSize: number, cursor: string) => {
-      return GetReviewRequestsAllReposPage(pageSize, cursor);
+      return GetReviewRequestsAllReposPage(pageSize, cursor, reviewsJustMe);
     },
-    [],
+    [reviewsJustMe],
   );
 
   const fetchReviewRequestsPage = useCallback(
@@ -51,8 +52,8 @@ export function ReviewRequestsPage() {
       usePRStore.setState((s) => ({
         pages: {
           ...s.pages,
-          reviewRequests: {
-            ...s.pages.reviewRequests,
+          [reviewKey]: {
+            ...s.pages[reviewKey],
             items: prs,
             currentPage: 1,
             hasNextPage: info.hasNextPage,
@@ -64,11 +65,11 @@ export function ReviewRequestsPage() {
             },
           },
         },
-        isLoading: { ...s.isLoading, reviewRequests: false },
-        lastFetchedAt: { ...s.lastFetchedAt, reviewRequests: now },
+        isLoading: { ...s.isLoading, [reviewKey]: false },
+        lastFetchedAt: { ...s.lastFetchedAt, [reviewKey]: now },
       }));
     },
-    [fetchRawReviewRequests],
+    [fetchRawReviewRequests, reviewKey],
   );
 
   // --- Reviewed by Me fetch ---
@@ -110,44 +111,46 @@ export function ReviewRequestsPage() {
 
   // --- Merged data ---
   const mergedItems = useMemo(() => {
+    if (reviewsJustMe) return pg.items;
     const seen = new Set(pg.items.map((pr) => pr.nodeId));
     const extra = reviewedPg.items.filter(
       (pr) => !seen.has(pr.nodeId) && pr.author !== viewerLogin,
     );
     return [...pg.items, ...extra];
-  }, [pg.items, reviewedPg.items, viewerLogin]);
+  }, [pg.items, reviewedPg.items, viewerLogin, reviewsJustMe]);
 
   // --- Combined actions ---
   const forceRefresh = useCallback(() => {
     clearError();
     usePRStore.setState((s) => ({
-      isLoading: { ...s.isLoading, reviewRequests: true, reviewedByMe: true },
+      isLoading: { ...s.isLoading, [reviewKey]: true, ...(!reviewsJustMe && { reviewedByMe: true }) },
     }));
-    const rrSize = usePRStore.getState().pages.reviewRequests.pageSize;
+    const rrSize = usePRStore.getState().pages[reviewKey].pageSize;
     const rbmSize = usePRStore.getState().pages.reviewedByMe.pageSize;
     fetchReviewRequestsPage(rrSize, "").catch(() =>
-      usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewRequests: false } })),
+      usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, [reviewKey]: false } })),
     );
+    if (reviewsJustMe) return;
     fetchReviewedByMePage(rbmSize, "").catch(() =>
       usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewedByMe: false } })),
     );
-  }, [fetchReviewRequestsPage, fetchReviewedByMePage, clearError]);
+  }, [fetchReviewRequestsPage, fetchReviewedByMePage, clearError, reviewKey, reviewsJustMe]);
 
   const handlePageChange = useCallback(
     (direction: PageDirection) => {
 
-      const pgState = usePRStore.getState().pages.reviewRequests;
+      const pgState = usePRStore.getState().pages[reviewKey];
       const nav = resolveNav(pgState, direction);
       if (!nav) return;
-      usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewRequests: true } }));
+      usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, [reviewKey]: true } }));
       fetchRawReviewRequests(pgState.pageSize, nav.cursor)
         .then((page) => {
           const prs = page.pullRequests || [];
           usePRStore.setState((s) => ({
             pages: {
               ...s.pages,
-              reviewRequests: {
-                ...s.pages.reviewRequests,
+              [reviewKey]: {
+                ...s.pages[reviewKey],
                 items: prs,
                 currentPage: nav.newPage,
                 cursorStack: nav.newStack,
@@ -155,36 +158,36 @@ export function ReviewRequestsPage() {
                 endCursor: page.pageInfo.endCursor,
                 totalCount: page.pageInfo.totalCount,
                 pageCache: {
-                  ...s.pages.reviewRequests.pageCache,
+                  ...s.pages[reviewKey].pageCache,
                   [nav.newPage]: { items: prs, pageInfo: page.pageInfo, fetchedAt: Date.now() },
                 },
               },
             },
-            isLoading: { ...s.isLoading, reviewRequests: false },
+            isLoading: { ...s.isLoading, [reviewKey]: false },
           }));
         })
         .catch(() =>
-          usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewRequests: false } })),
+          usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, [reviewKey]: false } })),
         );
     },
-    [fetchRawReviewRequests],
+    [fetchRawReviewRequests, reviewKey],
   );
 
   const handlePageSizeChange = useCallback(
     (size: number) => {
-      setPageSize("reviewRequests", size, () => {
+      setPageSize(reviewKey, size, () => {
 
-        usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewRequests: true } }));
+        usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, [reviewKey]: true } }));
         return fetchReviewRequestsPage(size, "");
       });
     },
-    [fetchReviewRequestsPage, setPageSize],
+    [fetchReviewRequestsPage, setPageSize, reviewKey],
   );
 
   const handleFetchMore = useCallback(() => {
 
-    appendNextPage("reviewRequests", (pageSize, cursor) => fetchRawReviewRequests(pageSize, cursor));
-  }, [fetchRawReviewRequests, appendNextPage]);
+    appendNextPage(reviewKey, (pageSize, cursor) => fetchRawReviewRequests(pageSize, cursor));
+  }, [fetchRawReviewRequests, appendNextPage, reviewKey]);
 
   useEffect(() => {
     loadAllPriorities();
@@ -230,22 +233,23 @@ export function ReviewRequestsPage() {
     [mergedItems, flagRules],
   );
 
-  // Fetch both datasets when repo changes
+  // Each review mode keeps its own results and pagination cursors.
   useEffect(() => {
-    if (!isAuthenticated) return;
-    usePRStore.getState().fetchIfStale("reviewRequests", async () => {
-      usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewRequests: true } }));
-      await fetchReviewRequestsPage(usePRStore.getState().pages.reviewRequests.pageSize, "");
+    if (!isAuthenticated || !reviewsJustMeLoaded) return;
+    usePRStore.getState().fetchIfStale(reviewKey, async () => {
+      usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, [reviewKey]: true } }));
+      await fetchReviewRequestsPage(usePRStore.getState().pages[reviewKey].pageSize, "");
     }).catch(() =>
-      usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewRequests: false } })),
+      usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, [reviewKey]: false } })),
     );
+    if (reviewsJustMe) return;
     usePRStore.getState().fetchIfStale("reviewedByMe", async () => {
       usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewedByMe: true } }));
       await fetchReviewedByMePage(usePRStore.getState().pages.reviewedByMe.pageSize, "");
     }).catch(() =>
       usePRStore.setState((s) => ({ isLoading: { ...s.isLoading, reviewedByMe: false } })),
     );
-  }, [isAuthenticated, fetchReviewRequestsPage, fetchReviewedByMePage]);
+  }, [isAuthenticated, fetchReviewRequestsPage, fetchReviewedByMePage, reviewKey, reviewsJustMe, reviewsJustMeLoaded]);
 
   if (!isAuthenticated) {
     return (
@@ -260,7 +264,9 @@ export function ReviewRequestsPage() {
     );
   }
 
-  const olderTimestamp = Math.min(lastFetchedAt.reviewRequests || 0, lastFetchedAt.reviewedByMe || 0) || lastFetchedAt.reviewRequests;
+  const olderTimestamp = reviewsJustMe
+    ? lastFetchedAt[reviewKey]
+    : Math.min(lastFetchedAt[reviewKey] || 0, lastFetchedAt.reviewedByMe || 0) || lastFetchedAt[reviewKey];
 
   return (
     <div className="space-y-3">
@@ -268,10 +274,24 @@ export function ReviewRequestsPage() {
         <div>
           <h2 className="text-2xl font-bold tracking-tight">Reviews</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Pull requests requesting or with your review across all repositories.
+            {reviewsJustMe
+              ? "Pull requests explicitly requesting your review across all repositories."
+              : "Pull requests requesting or with your review across all repositories."}
           </p>
         </div>
         <div className="flex items-center gap-3">
+          <button
+            aria-pressed={reviewsJustMe}
+            onClick={() => setReviewsJustMe(!reviewsJustMe)}
+            title="Show only review requests addressed directly to you, excluding team-only requests and past reviews."
+            className={`inline-flex items-center rounded-md border px-3 py-1.5 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-ring ${
+              reviewsJustMe
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-border text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+            }`}
+          >
+            Just me
+          </button>
           <LastRefreshed timestamp={olderTimestamp} />
           <button
             onClick={forceRefresh}
@@ -295,7 +315,7 @@ export function ReviewRequestsPage() {
         data={sortedItems}
         isLoading={loading}
         showAuthor
-        emptyMessage="No review requests or reviewed pull requests."
+        emptyMessage={reviewsJustMe ? "No pull requests explicitly requesting your review." : "No review requests or reviewed pull requests."}
         pagination={pg}
         onPageChange={handlePageChange}
         onPageSizeChange={handlePageSizeChange}
@@ -305,6 +325,7 @@ export function ReviewRequestsPage() {
         hiddenPRs={hiddenPRs}
         onFetchMore={handleFetchMore}
         viewerLogin={viewerLogin}
+        directReviewRequestsOnly={reviewsJustMe}
         flaggedNodeIds={flaggedNodeIds}
         viewerTeams={viewerTeams}
         onMerge={async (nodeId) => { await usePRStore.getState().mergePR(nodeId, "SQUASH"); forceRefresh(); }}

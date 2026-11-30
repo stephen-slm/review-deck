@@ -211,12 +211,6 @@ func (p *Poller) poll(ctx context.Context) {
 		return
 	}
 
-	// Fetch tracked repos instead of orgs.
-	repos, err := p.db.GetTrackedRepos()
-	if err != nil || len(repos) == 0 {
-		return
-	}
-
 	// Use cached viewer login; fetch once per client lifetime.
 	p.mu.Lock()
 	login := p.viewerLogin
@@ -250,84 +244,64 @@ func (p *Poller) poll(ctx context.Context) {
 	activeTab, _ := p.db.GetSetting("my_prs_active_tab")
 	pollMerged := activeTab == "merged"
 
-	for _, repo := range repos {
-		owner := repo.RepoOwner
-		name := repo.RepoName
+	// Fetch all of the viewer's PRs globally — no org/team/repo scoping.
+	if prs, err := client.GetMyOpenPRs(ctx, "", login, filterBots, nil); err == nil {
+		result.MyPRs = append(result.MyPRs, prs...)
+		_ = p.db.UpsertPullRequests(prs)
+	} else if isRateLimited(err) {
+		log.Printf("poller: rate limited, stopping this cycle")
+		return
+	}
 
-		if prs, err := client.GetMyOpenPRsForRepo(ctx, owner, name, login, filterBots); err == nil {
-			result.MyPRs = append(result.MyPRs, prs...)
-			_ = p.db.UpsertPullRequests(prs)
-		} else if isRateLimited(err) {
-			log.Printf("poller: rate limited, stopping this cycle")
-			return
-		}
+	if !sleep(ctx, requestDelay) {
+		return
+	}
 
+	if prs, err := client.GetReviewRequestsForUser(ctx, "", login, reviewSince, filterBots, nil); err == nil {
+		result.ReviewRequests = append(result.ReviewRequests, prs...)
+		_ = p.db.UpsertPullRequests(prs)
+	} else if isRateLimited(err) {
+		log.Printf("poller: rate limited, stopping this cycle")
+		return
+	}
+
+	if !sleep(ctx, requestDelay) {
+		return
+	}
+
+	if prs, err := client.GetReviewedByUser(ctx, "", login, reviewSince, filterBots, nil); err == nil {
+		result.ReviewedByMe = append(result.ReviewedByMe, prs...)
+		_ = p.db.UpsertPullRequests(prs)
+	} else if isRateLimited(err) {
+		log.Printf("poller: rate limited, stopping this cycle")
+		return
+	}
+
+	if pollMerged {
 		if !sleep(ctx, requestDelay) {
 			return
 		}
 
-		if prs, err := client.GetReviewRequestsForRepo(ctx, owner, name, login, reviewSince, filterBots); err == nil {
-			result.ReviewRequests = append(result.ReviewRequests, prs...)
+		if prs, err := client.GetMyRecentMergedPRs(ctx, "", login, mergedSince, filterBots, nil); err == nil {
+			result.RecentMerged = append(result.RecentMerged, prs...)
 			_ = p.db.UpsertPullRequests(prs)
 		} else if isRateLimited(err) {
 			log.Printf("poller: rate limited, stopping this cycle")
 			return
-		}
-
-		if !sleep(ctx, requestDelay) {
-			return
-		}
-
-		if prs, err := client.GetReviewedByUserForRepo(ctx, owner, name, login, reviewSince, filterBots); err == nil {
-			result.ReviewedByMe = append(result.ReviewedByMe, prs...)
-			_ = p.db.UpsertPullRequests(prs)
-		} else if isRateLimited(err) {
-			log.Printf("poller: rate limited, stopping this cycle")
-			return
-		}
-
-		if !sleep(ctx, requestDelay) {
-			return
-		}
-
-		if pollMerged {
-			if prs, err := client.GetMyRecentMergedPRsForRepo(ctx, owner, name, login, mergedSince, filterBots); err == nil {
-				result.RecentMerged = append(result.RecentMerged, prs...)
-				_ = p.db.UpsertPullRequests(prs)
-			} else if isRateLimited(err) {
-				log.Printf("poller: rate limited, stopping this cycle")
-				return
-			}
-
-			if !sleep(ctx, requestDelay) {
-				return
-			}
 		}
 	}
 
-	// Fetch team review requests per unique org (these are org-level queries).
+	// Derive the set of orgs seen across all fetched PRs, used below for the
+	// daily org-members cache refresh.
 	uniqueOrgs := make(map[string]bool)
-	for _, repo := range repos {
-		uniqueOrgs[repo.RepoOwner] = true
+	for _, pr := range result.MyPRs {
+		uniqueOrgs[pr.RepoOwner] = true
 	}
-	for org := range uniqueOrgs {
-		enabledTeams, err := p.db.GetEnabledTeamSlugs(org)
-		if err == nil {
-			excludedRepos := excludedReposForOrg(p.db, org)
-			for _, team := range enabledTeams {
-				if prs, err := client.GetTeamReviewRequests(ctx, org, team, reviewSince, filterBots, excludedRepos); err == nil {
-					result.TeamReviewRequests = append(result.TeamReviewRequests, prs...)
-					_ = p.db.UpsertPullRequests(prs)
-				} else if isRateLimited(err) {
-					log.Printf("poller: rate limited, stopping this cycle")
-					return
-				}
-
-				if !sleep(ctx, requestDelay) {
-					return
-				}
-			}
-		}
+	for _, pr := range result.ReviewRequests {
+		uniqueOrgs[pr.RepoOwner] = true
+	}
+	for _, pr := range result.ReviewedByMe {
+		uniqueOrgs[pr.RepoOwner] = true
 	}
 
 	// Detect changes vs previous poll and emit notifications.

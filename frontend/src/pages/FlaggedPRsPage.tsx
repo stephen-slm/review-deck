@@ -13,6 +13,7 @@ import type { PaginationState } from "@/stores/prStore";
 export function FlaggedPRsPage() {
   const { isAuthenticated } = useAuthStore();
   const reviewRequestItems = usePRStore((s) => s.pages.reviewRequests.items);
+  const directReviewRequestItems = usePRStore((s) => s.pages.directReviewRequests.items);
   const reviewedByMeItems = usePRStore((s) => s.pages.reviewedByMe.items);
   const isFlagged = useFlagStore((s) => s.isFlagged);
   const getFlagReasons = useFlagStore((s) => s.getFlagReasons);
@@ -21,14 +22,14 @@ export function FlaggedPRsPage() {
   // Merge + deduplicate + filter to flagged only.
   const flaggedItems = useMemo(() => {
     const seen = new Set<string>();
-    const merged = [...reviewRequestItems, ...reviewedByMeItems];
+    const merged = [...reviewRequestItems, ...directReviewRequestItems, ...reviewedByMeItems];
     const deduped = merged.filter((pr) => {
       if (seen.has(pr.nodeId)) return false;
       seen.add(pr.nodeId);
       return true;
     });
     return deduped.filter((pr) => isFlagged(pr));
-  }, [reviewRequestItems, reviewedByMeItems, isFlagged, rules]);
+  }, [reviewRequestItems, directReviewRequestItems, reviewedByMeItems, isFlagged, rules]);
 
   // Build a set of all flagged nodeIds for red border styling.
   const flaggedNodeIds = useMemo(

@@ -199,7 +199,7 @@ func (s *PullRequestService) trackedRepoSlugs() ([]string, error) {
 	return slugs, nil
 }
 
-// GetMyPRsAllReposPage returns a single page of open PRs across all tracked repos.
+// GetMyPRsAllReposPage returns a single page of the viewer's open PRs across every repo.
 func (s *PullRequestService) GetMyPRsAllReposPage(pageSize int, cursor string) (*gh.PRPage, error) {
 	if s.client == nil {
 		return nil, ErrNotAuthenticated
@@ -208,14 +208,7 @@ func (s *PullRequestService) GetMyPRsAllReposPage(pageSize int, cursor string) (
 	if err != nil {
 		return nil, err
 	}
-	repos, err := s.trackedRepoSlugs()
-	if err != nil {
-		return nil, err
-	}
-	if len(repos) == 0 {
-		return &gh.PRPage{}, nil
-	}
-	page, err := s.client.GetMyOpenPRsMultiRepoPage(context.Background(), repos, login, pageSize, cursor, filterBotsEnabled(s.db))
+	page, err := s.client.GetMyOpenPRsMultiRepoPage(context.Background(), nil, login, pageSize, cursor, filterBotsEnabled(s.db))
 	if err != nil {
 		return nil, fmt.Errorf("fetch my PRs (all repos): %w", err)
 	}
@@ -223,7 +216,7 @@ func (s *PullRequestService) GetMyPRsAllReposPage(pageSize int, cursor string) (
 	return page, nil
 }
 
-// GetMyRecentMergedAllReposPage returns a single page of recently merged PRs across all tracked repos.
+// GetMyRecentMergedAllReposPage returns a single page of the viewer's recently merged PRs across every repo.
 func (s *PullRequestService) GetMyRecentMergedAllReposPage(daysBack int, pageSize int, cursor string) (*gh.PRPage, error) {
 	if s.client == nil {
 		return nil, ErrNotAuthenticated
@@ -232,15 +225,8 @@ func (s *PullRequestService) GetMyRecentMergedAllReposPage(daysBack int, pageSiz
 	if err != nil {
 		return nil, err
 	}
-	repos, err := s.trackedRepoSlugs()
-	if err != nil {
-		return nil, err
-	}
-	if len(repos) == 0 {
-		return &gh.PRPage{}, nil
-	}
 	since := time.Now().AddDate(0, 0, -daysBack)
-	page, err := s.client.GetMyRecentMergedPRsMultiRepoPage(context.Background(), repos, login, since, pageSize, cursor, filterBotsEnabled(s.db))
+	page, err := s.client.GetMyRecentMergedPRsMultiRepoPage(context.Background(), nil, login, since, pageSize, cursor, filterBotsEnabled(s.db))
 	if err != nil {
 		return nil, fmt.Errorf("fetch merged PRs (all repos): %w", err)
 	}
@@ -248,8 +234,8 @@ func (s *PullRequestService) GetMyRecentMergedAllReposPage(daysBack int, pageSiz
 	return page, nil
 }
 
-// GetReviewRequestsAllReposPage returns a single page of review requests across all tracked repos.
-func (s *PullRequestService) GetReviewRequestsAllReposPage(pageSize int, cursor string) (*gh.PRPage, error) {
+// GetReviewRequestsAllReposPage returns a single page of the viewer's review requests across every repo.
+func (s *PullRequestService) GetReviewRequestsAllReposPage(pageSize int, cursor string, directOnly bool) (*gh.PRPage, error) {
 	if s.client == nil {
 		return nil, ErrNotAuthenticated
 	}
@@ -257,14 +243,16 @@ func (s *PullRequestService) GetReviewRequestsAllReposPage(pageSize int, cursor 
 	if err != nil {
 		return nil, err
 	}
-	repos, err := s.trackedRepoSlugs()
-	if err != nil {
-		return nil, err
-	}
-	if len(repos) == 0 {
-		return &gh.PRPage{}, nil
-	}
-	page, err := s.client.GetReviewRequestsMultiRepoPage(context.Background(), repos, login, reviewSince(s.db), pageSize, cursor, filterBotsEnabled(s.db))
+	page, err := s.client.GetReviewRequestsMultiRepoPage(
+		context.Background(),
+		nil,
+		login,
+		reviewSince(s.db),
+		pageSize,
+		cursor,
+		filterBotsEnabled(s.db),
+		directOnly,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("fetch review requests (all repos): %w", err)
 	}
@@ -273,7 +261,7 @@ func (s *PullRequestService) GetReviewRequestsAllReposPage(pageSize int, cursor 
 	return page, nil
 }
 
-// GetReviewedByMeAllReposPage returns a single page of PRs reviewed by the user across all tracked repos.
+// GetReviewedByMeAllReposPage returns a single page of PRs reviewed by the viewer across every repo.
 func (s *PullRequestService) GetReviewedByMeAllReposPage(pageSize int, cursor string) (*gh.PRPage, error) {
 	if s.client == nil {
 		return nil, ErrNotAuthenticated
@@ -282,14 +270,7 @@ func (s *PullRequestService) GetReviewedByMeAllReposPage(pageSize int, cursor st
 	if err != nil {
 		return nil, err
 	}
-	repos, err := s.trackedRepoSlugs()
-	if err != nil {
-		return nil, err
-	}
-	if len(repos) == 0 {
-		return &gh.PRPage{}, nil
-	}
-	page, err := s.client.GetReviewedByUserMultiRepoPage(context.Background(), repos, login, reviewSince(s.db), pageSize, cursor, filterBotsEnabled(s.db))
+	page, err := s.client.GetReviewedByUserMultiRepoPage(context.Background(), nil, login, reviewSince(s.db), pageSize, cursor, filterBotsEnabled(s.db))
 	if err != nil {
 		return nil, fmt.Errorf("fetch reviewed PRs (all repos): %w", err)
 	}

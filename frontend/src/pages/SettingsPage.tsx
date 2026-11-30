@@ -1,7 +1,6 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect } from "react";
 import { useAuthStore } from "@/stores/authStore";
 import { useSettingsStore } from "@/stores/settingsStore";
-import { useRepoStore } from "@/stores/repoStore";
 import { registerActions, clearActions } from "@/stores/vimStore";
 
 import { Plus, Trash2, Bot, Users, RefreshCw, Star, ChevronUp, ChevronDown, FolderGit2, AlertTriangle, Shield, Crown, FileText } from "lucide-react";
@@ -21,15 +20,7 @@ const repoTabs: TabDef[] = [
 
 export function SettingsPage() {
   const { isAuthenticated } = useAuthStore();
-  const { loadOrgs, filterBots, setFilterBots, hideStackedPRs, setHideStackedPRs, hideDraftPRs, setHideDraftPRs, filteredCommentUsers, setFilteredCommentUsers, filteredReviewUsers, setFilteredReviewUsers, teamsByOrg, loadAllTeams, syncTeams, setTeamEnabled, prioritiesByOrg, loadAllPriorities, addPriority, removePriority, movePriority } = useSettingsStore();
-  const repos = useRepoStore((s) => s.repos);
-  const loadRepos = useRepoStore((s) => s.loadRepos);
-
-  // Derive unique org names from tracked repos for team/priority features.
-  const derivedOrgs = useMemo(() => {
-    const owners = new Set(repos.map((r) => r.repoOwner));
-    return Array.from(owners).sort();
-  }, [repos]);
+  const { orgs, loadOrgs, filterBots, setFilterBots, hideStackedPRs, setHideStackedPRs, hideDraftPRs, setHideDraftPRs, filteredCommentUsers, setFilteredCommentUsers, filteredReviewUsers, setFilteredReviewUsers, teamsByOrg, loadAllTeams, syncTeams, setTeamEnabled, prioritiesByOrg, loadAllPriorities, addPriority, removePriority, movePriority } = useSettingsStore();
 
   const [activeTab, setActiveTab] = useState<RepoSettingsTab>("filters");
   const [syncingOrg, setSyncingOrg] = useState<string | null>(null);
@@ -50,12 +41,11 @@ export function SettingsPage() {
   const [newRuleSizeOp, setNewRuleSizeOp] = useState<"gt" | "lt" | "eq">("gt");
   const [newRuleSizeValue, setNewRuleSizeValue] = useState("");
 
-  // Load repos and orgs on mount.
+  // Load tracked orgs and flag rules on mount.
   useEffect(() => {
-    loadRepos();
     loadOrgs();
     loadFlagRules("");
-  }, [loadRepos, loadOrgs, loadFlagRules]);
+  }, [loadOrgs, loadFlagRules]);
 
   // Register vim keybindings: j/k scroll, h/l and 1-4 switch tabs.
   useEffect(() => {
@@ -75,12 +65,12 @@ export function SettingsPage() {
     return () => clearActions();
   }); // no deps — re-registers each render with fresh closures for activeTab
 
-  // Load teams and priorities for all derived orgs once repos are loaded; sync teams from GitHub if none cached yet.
+  // Load teams and priorities for all tracked orgs once orgs are loaded; sync teams from GitHub if none cached yet.
   useEffect(() => {
-    if (derivedOrgs.length === 0) return;
+    if (orgs.length === 0) return;
     loadAllTeams().then(() => {
       const current = useSettingsStore.getState().teamsByOrg;
-      for (const org of derivedOrgs) {
+      for (const org of orgs) {
         if (!current[org] || current[org].length === 0) {
           syncTeams(org);
         }
@@ -88,13 +78,13 @@ export function SettingsPage() {
     });
     loadAllPriorities();
     // Load cached org members for priority autocomplete.
-    for (const org of derivedOrgs) {
+    for (const org of orgs) {
       GetOrgMembers(org).then((members) => {
         setMembersByOrg((prev) => ({ ...prev, [org]: members || [] }));
       }).catch(() => {});
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [derivedOrgs]);
+  }, [orgs]);
 
   return (
     <div className="max-w-3xl space-y-4">
@@ -380,7 +370,7 @@ export function SettingsPage() {
         {activeTab === "teams" && (
           <>
             {/* Teams Section */}
-            {isAuthenticated && derivedOrgs.length > 0 ? (
+            {isAuthenticated && orgs.length > 0 ? (
               <section className="space-y-4">
                 <div className="flex items-center gap-2">
                   <Users className="h-5 w-5 text-muted-foreground" />
@@ -391,7 +381,7 @@ export function SettingsPage() {
                   teams are excluded from the poller and team review request views.
                 </p>
 
-                {derivedOrgs.map((org) => {
+                {orgs.map((org) => {
                   const teams = teamsByOrg[org] || [];
                   return (
                     <div key={org} className="space-y-2">
@@ -457,7 +447,7 @@ export function SettingsPage() {
             )}
 
             {/* Priority Reviewers Section */}
-            {isAuthenticated && derivedOrgs.length > 0 && (
+            {isAuthenticated && orgs.length > 0 && (
               <section className="space-y-4">
                 <div className="flex items-center gap-2">
                   <Star className="h-5 w-5 text-muted-foreground" />
@@ -468,7 +458,7 @@ export function SettingsPage() {
                   Requests view and marked with a visual indicator.
                 </p>
 
-                {derivedOrgs.map((org) => {
+                {orgs.map((org) => {
                   const priorities = prioritiesByOrg[org] || [];
                   const existingNames = new Set(priorities.map((p) => p.name));
                   const q = newPriorityName.toLowerCase();

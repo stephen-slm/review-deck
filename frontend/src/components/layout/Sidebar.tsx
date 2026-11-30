@@ -11,6 +11,8 @@ import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/authStore";
 import { usePRStore } from "@/stores/prStore";
 import { useFlagStore } from "@/stores/flagStore";
+import { useSettingsStore } from "@/stores/settingsStore";
+import { isDirectReviewRequest } from "@/lib/reviewRequests";
 
 interface NavItem {
   to: string;
@@ -37,13 +39,15 @@ export function Sidebar() {
   const user = useAuthStore((s) => s.user);
   const myPRsCount = usePRStore((s) => s.pages.myPRs.totalCount || s.pages.myPRs.items.length);
   const reviewRequestItems = usePRStore((s) => s.pages.reviewRequests.items);
+  const directReviewRequestItems = usePRStore((s) => s.pages.directReviewRequests.items);
   const reviewedByMeItems = usePRStore((s) => s.pages.reviewedByMe.items);
+  const reviewsJustMe = useSettingsStore((s) => s.reviewsJustMe);
 
   const isFlagged = useFlagStore((s) => s.isFlagged);
   const flagRules = useFlagStore((s) => s.rules);
   const flaggedCount = useMemo(() => {
     const seen = new Set<string>();
-    const merged = [...reviewRequestItems, ...(reviewedByMeItems || [])];
+    const merged = [...reviewRequestItems, ...directReviewRequestItems, ...(reviewedByMeItems || [])];
     let count = 0;
     for (const pr of merged) {
       if (seen.has(pr.nodeId)) continue;
@@ -51,23 +55,25 @@ export function Sidebar() {
       if (isFlagged(pr)) count++;
     }
     return count;
-  }, [reviewRequestItems, reviewedByMeItems, isFlagged, flagRules]);
+  }, [reviewRequestItems, directReviewRequestItems, reviewedByMeItems, isFlagged, flagRules]);
 
   const reviewsCount = useMemo(() => {
     const seen = new Set<string>();
+    const login = user?.login;
     let count = 0;
-    for (const pr of reviewRequestItems) {
+    for (const pr of (reviewsJustMe ? directReviewRequestItems : reviewRequestItems)) {
+      if (reviewsJustMe && !isDirectReviewRequest(pr, login)) continue;
       if (!seen.has(pr.nodeId)) { seen.add(pr.nodeId); count++; }
     }
-    const login = user?.login;
-    for (const pr of (reviewedByMeItems || [])) {
+    for (const pr of (reviewsJustMe ? [] : reviewedByMeItems)) {
       if (seen.has(pr.nodeId)) continue;
       if (login && pr.author === login) continue;
+      if (reviewsJustMe && !isDirectReviewRequest(pr, login)) continue;
       seen.add(pr.nodeId);
       count++;
     }
     return count;
-  }, [reviewRequestItems, reviewedByMeItems, user?.login]);
+  }, [reviewRequestItems, directReviewRequestItems, reviewedByMeItems, user?.login, reviewsJustMe]);
 
   const badgeCounts: Record<string, number> = {
     myPRs: myPRsCount,

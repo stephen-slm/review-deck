@@ -4,6 +4,7 @@ import {
   GetMyPRsPage,
   GetMyRecentMergedPage,
   GetReviewRequestsPage,
+  GetReviewRequestsAllReposPage,
   GetReviewedByMePage,
   GetTeamReviewRequestsPage,
   MergePR,
@@ -25,7 +26,7 @@ const PAGE_CACHE_TTL_MS = 2 * 60 * 1000;
 /** Default number of items per page */
 const DEFAULT_PAGE_SIZE = 25;
 
-export type CacheKey = "myPRs" | "myRecentMerged" | "reviewRequests" | "teamReviewRequests" | "reviewedByMe";
+export type CacheKey = "myPRs" | "myRecentMerged" | "reviewRequests" | "directReviewRequests" | "teamReviewRequests" | "reviewedByMe";
 
 /** Persist a cache timestamp to the settings DB (fire-and-forget). */
 function persistCacheTs(key: CacheKey, ts: number): void {
@@ -99,7 +100,7 @@ interface PRState {
   /** Fetch first page (resets pagination) */
   fetchMyPRs: (org: string) => Promise<void>;
   fetchMyRecentMerged: (org: string, daysBack?: number) => Promise<void>;
-  fetchReviewRequests: (org: string) => Promise<void>;
+  fetchReviewRequests: (org: string, directOnly?: boolean) => Promise<void>;
   fetchTeamReviewRequests: (org: string, team: string) => Promise<void>;
   fetchReviewedByMe: (org: string) => Promise<void>;
 
@@ -117,7 +118,7 @@ interface PRState {
   /** Fetch only if cache is stale for the given category */
   fetchIfStale: (key: CacheKey, fetcher: () => Promise<void>) => Promise<void>;
   /** Force-fetch all categories (serialized for rate limits) */
-  fetchAll: (orgs: string[], force?: boolean) => Promise<void>;
+  fetchAll: (orgs: string[], force?: boolean, directOnly?: boolean) => Promise<void>;
 
   // ---- Actions ----
   mergePR: (prNodeID: string, method: string) => Promise<string>;
@@ -162,6 +163,7 @@ const defaultPages: Record<CacheKey, PaginationState> = {
   myPRs: emptyPagination(),
   myRecentMerged: emptyPagination(),
   reviewRequests: emptyPagination(),
+  directReviewRequests: emptyPagination(),
   teamReviewRequests: emptyPagination(),
   reviewedByMe: emptyPagination(),
 };
@@ -170,6 +172,7 @@ const defaultLoading: Record<CacheKey, boolean> = {
   myPRs: false,
   myRecentMerged: false,
   reviewRequests: false,
+  directReviewRequests: false,
   teamReviewRequests: false,
   reviewedByMe: false,
 };
@@ -178,6 +181,7 @@ const defaultLastFetched: Record<CacheKey, number> = {
   myPRs: 0,
   myRecentMerged: 0,
   reviewRequests: 0,
+  directReviewRequests: 0,
   teamReviewRequests: 0,
   reviewedByMe: 0,
 };
@@ -325,23 +329,26 @@ export const usePRStore = create<PRState>((set, get) => ({
     }
   },
 
-  fetchReviewRequests: async (org: string) => {
-    const pageSize = get().pages.reviewRequests.pageSize;
-    set((s) => ({ isLoading: { ...s.isLoading, reviewRequests: true }, error: null }));
+  fetchReviewRequests: async (org: string, directOnly = false) => {
+    const key = directOnly ? "directReviewRequests" : "reviewRequests";
+    const pageSize = get().pages[key].pageSize;
+    set((s) => ({ isLoading: { ...s.isLoading, [key]: true }, error: null }));
     try {
-      const page = await GetReviewRequestsPage(org, pageSize, "");
+      const page = directOnly
+        ? await GetReviewRequestsAllReposPage(pageSize, "", true)
+        : await GetReviewRequestsPage(org, pageSize, "");
       const prs = page.pullRequests || [];
       const info = page.pageInfo;
       const now = Date.now();
       set((s) => ({
-        pages: { ...s.pages, reviewRequests: { ...applyPageResult({ ...s.pages.reviewRequests, pageCache: {} }, prs, info, 1, [""]) } },
-        isLoading: { ...s.isLoading, reviewRequests: false },
-        lastFetchedAt: { ...s.lastFetchedAt, reviewRequests: now },
+        pages: { ...s.pages, [key]: { ...applyPageResult({ ...s.pages[key], pageCache: {} }, prs, info, 1, [""]) } },
+        isLoading: { ...s.isLoading, [key]: false },
+        lastFetchedAt: { ...s.lastFetchedAt, [key]: now },
       }));
-      persistCacheTs("reviewRequests", now);
+      persistCacheTs(key, now);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      set((s) => ({ isLoading: { ...s.isLoading, reviewRequests: false }, error: message }));
+      set((s) => ({ isLoading: { ...s.isLoading, [key]: false }, error: message }));
     }
   },
 
@@ -498,22 +505,23 @@ export const usePRStore = create<PRState>((set, get) => ({
     await fetcher();
   },
 
-  fetchAll: async (orgs: string[], force = false) => {
+  // fetchAll fetches every category once, globally across all repos/orgs.
+  // The orgs argument is ignored — the underlying queries are viewer-scoped.
+  fetchAll: async (_orgs: string[], force = false, directOnly = false) => {
     const state = get();
     state.clearError();
-    for (const org of orgs) {
-      if (force || !isFresh(state.lastFetchedAt.myPRs, state.cacheTTLMs)) {
-        await state.fetchMyPRs(org);
-      }
-      if (force || !isFresh(state.lastFetchedAt.reviewRequests, state.cacheTTLMs)) {
-        await state.fetchReviewRequests(org);
-      }
-      if (force || !isFresh(state.lastFetchedAt.reviewedByMe, state.cacheTTLMs)) {
-        await state.fetchReviewedByMe(org);
-      }
-      if (force || !isFresh(state.lastFetchedAt.myRecentMerged, state.cacheTTLMs)) {
-        await state.fetchMyRecentMerged(org);
-      }
+    if (force || !isFresh(state.lastFetchedAt.myPRs, state.cacheTTLMs)) {
+      await state.fetchMyPRs("");
+    }
+    const reviewKey = directOnly ? "directReviewRequests" : "reviewRequests";
+    if (force || !isFresh(state.lastFetchedAt[reviewKey], state.cacheTTLMs)) {
+      await state.fetchReviewRequests("", directOnly);
+    }
+    if (!directOnly && (force || !isFresh(state.lastFetchedAt.reviewedByMe, state.cacheTTLMs))) {
+      await state.fetchReviewedByMe("");
+    }
+    if (force || !isFresh(state.lastFetchedAt.myRecentMerged, state.cacheTTLMs)) {
+      await state.fetchMyRecentMerged("");
     }
   },
 
@@ -619,6 +627,7 @@ export const usePRStore = create<PRState>((set, get) => ({
         myPRs: emptyPagination(size),
         myRecentMerged: emptyPagination(size),
         reviewRequests: emptyPagination(size),
+        directReviewRequests: emptyPagination(size),
         teamReviewRequests: emptyPagination(size),
         reviewedByMe: emptyPagination(size),
       },
@@ -633,6 +642,7 @@ export const usePRStore = create<PRState>((set, get) => ({
         myPRs: emptyPagination(get().pages.myPRs.pageSize),
         myRecentMerged: emptyPagination(get().pages.myRecentMerged.pageSize),
         reviewRequests: emptyPagination(get().pages.reviewRequests.pageSize),
+        directReviewRequests: emptyPagination(get().pages.directReviewRequests.pageSize),
         teamReviewRequests: emptyPagination(get().pages.teamReviewRequests.pageSize),
         reviewedByMe: emptyPagination(get().pages.reviewedByMe.pageSize),
       },

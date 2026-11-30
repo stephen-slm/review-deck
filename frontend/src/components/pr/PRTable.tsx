@@ -13,6 +13,7 @@ import { github } from "../../../wailsjs/go/models";
 import { BrowserOpenURL } from "../../../wailsjs/runtime/runtime";
 import { ArrowUpDown, ChevronLeft, ChevronRight, ChevronsLeft, Loader2, Star, Copy, Check, ChevronDown, Layers, X, PenLine, CheckCircle2, Users, GitMerge, FolderGit2 } from "lucide-react";
 import { timeAgo } from "@/lib/utils";
+import { isDirectReviewRequest } from "@/lib/reviewRequests";
 import { StateBadge } from "./StateBadge";
 import { PRSizeBadge } from "./PRSizeBadge";
 import { ReviewStatusBadge } from "./ReviewStatusBadge";
@@ -66,6 +67,8 @@ interface PRTableProps {
   onFetchMore?: () => void;
   /** Current user's GitHub login — enables the "hide approved by me" filter. */
   viewerLogin?: string;
+  /** Show only pending review requests addressed directly to the current user. */
+  directReviewRequestsOnly?: boolean;
   /** Set of PR nodeIds that match flag rules — shown with a red border. */
   flaggedNodeIds?: Set<string>;
   /** In-page tab direct handler (e.g. 1/2 to switch Open/Merged tabs). */
@@ -113,6 +116,7 @@ export function PRTable({
   hiddenPRs,
   onFetchMore,
   viewerLogin,
+  directReviewRequestsOnly = false,
   flaggedNodeIds,
   onTabDirect,
   flagReasons,
@@ -147,6 +151,9 @@ export function PRTable({
   // Filter out stacked PRs, draft PRs, bot PRs, and hidden PRs.
   const filteredData = useMemo(() => {
     let result = data;
+    if (directReviewRequestsOnly) {
+      result = result.filter((pr) => isDirectReviewRequest(pr, viewerLogin));
+    }
     if (filterBots) {
       result = result.filter((pr) => !pr.author.endsWith("[bot]"));
     }
@@ -165,7 +172,7 @@ export function PRTable({
       );
     }
     return result;
-  }, [data, filterBots, hideStacked, hideDrafts, hiddenPRs, hideApproved, viewerLogin]);
+  }, [data, filterBots, hideStacked, hideDrafts, hiddenPRs, hideApproved, viewerLogin, directReviewRequestsOnly]);
 
   // Detect stacked PRs (baseRef is not a default branch).
   const stackedPRs = useMemo(() => {
@@ -180,7 +187,7 @@ export function PRTable({
 
   // Auto-fill: when filtering reduces visible rows below page size and the
   // server has more pages, request additional items to fill the table.
-  const anyFilterActive = filterBots || hideStacked || hideDrafts || hideApproved || (hiddenPRs && hiddenPRs.size > 0);
+  const anyFilterActive = directReviewRequestsOnly || filterBots || hideStacked || hideDrafts || hideApproved || (hiddenPRs && hiddenPRs.size > 0);
   useEffect(() => {
     if (
       anyFilterActive &&

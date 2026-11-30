@@ -20,14 +20,15 @@ func truncateQuery(q string, max int) string {
 	return q[:max] + "..."
 }
 
-// isTransientError returns true for HTTP 502/504 errors from GitHub that are
-// worth retrying.
+// isTransientError recognizes gateway failures and GitHub's GraphQL execution
+// errors, which can arrive in an HTTP 200 response.
 func isTransientError(err error) bool {
 	if err == nil {
 		return false
 	}
 	msg := err.Error()
-	return strings.Contains(msg, "502") || strings.Contains(msg, "504")
+	return strings.Contains(msg, "502") || strings.Contains(msg, "504") ||
+		strings.Contains(msg, "Something went wrong while executing your query")
 }
 
 // prFields contains the GraphQL field selections shared between the search
@@ -252,6 +253,7 @@ func (c *Client) searchAllPRs(ctx context.Context, queryStr string) ([]PullReque
 				return nil, ctx.Err()
 			case <-time.After(3 * time.Second):
 			}
+			q = searchQuery{} // Discard partial data returned with the error.
 			err = c.graphql.Query(ctx, &q, variables)
 		}
 		if err != nil {
@@ -309,6 +311,7 @@ func (c *Client) searchPRsPage(ctx context.Context, queryStr string, pageSize in
 			return nil, ctx.Err()
 		case <-time.After(3 * time.Second):
 		}
+		q = searchQuery{} // Discard partial data returned with the error.
 		err = c.graphql.Query(ctx, &q, variables)
 	}
 	if err != nil {
@@ -535,23 +538,23 @@ func (c *Client) fetchRepoPRs(ctx context.Context, owner, repo string, states []
 
 // ---- Fetch-all variants (used by poller) ----
 
-// GetMyOpenPRs returns ALL open PRs authored by the given user in the given org.
-func (c *Client) GetMyOpenPRs(ctx context.Context, org, user string, filterBots bool, excludedRepos []string) ([]PullRequest, error) {
-	query := buildQuery(fmt.Sprintf("is:pr author:%s is:open org:%s sort:updated-desc", user, org), filterBots, excludedRepos)
+// GetMyOpenPRs returns ALL open PRs authored by the given user across every org.
+func (c *Client) GetMyOpenPRs(ctx context.Context, _, user string, filterBots bool, excludedRepos []string) ([]PullRequest, error) {
+	query := buildQuery(fmt.Sprintf("is:pr author:%s is:open sort:updated-desc", user), filterBots, excludedRepos)
 	return c.searchAllPRs(ctx, query)
 }
 
 // GetMyRecentMergedPRs returns ALL recently merged PRs authored by the given user.
-func (c *Client) GetMyRecentMergedPRs(ctx context.Context, org, user string, since time.Time, filterBots bool, excludedRepos []string) ([]PullRequest, error) {
-	query := buildQuery(fmt.Sprintf("is:pr author:%s is:merged merged:>=%s org:%s sort:updated-desc",
-		user, since.Format("2006-01-02"), org), filterBots, excludedRepos)
+func (c *Client) GetMyRecentMergedPRs(ctx context.Context, _, user string, since time.Time, filterBots bool, excludedRepos []string) ([]PullRequest, error) {
+	query := buildQuery(fmt.Sprintf("is:pr author:%s is:merged merged:>=%s sort:updated-desc",
+		user, since.Format("2006-01-02")), filterBots, excludedRepos)
 	return c.searchAllPRs(ctx, query)
 }
 
 // GetReviewRequestsForUser returns ALL open PRs where the user has a pending review request.
 // If since is non-zero, only PRs updated on or after that date are returned.
-func (c *Client) GetReviewRequestsForUser(ctx context.Context, org, user string, since time.Time, filterBots bool, excludedRepos []string) ([]PullRequest, error) {
-	q := fmt.Sprintf("is:pr review-requested:%s is:open org:%s sort:updated-desc", user, org)
+func (c *Client) GetReviewRequestsForUser(ctx context.Context, _, user string, since time.Time, filterBots bool, excludedRepos []string) ([]PullRequest, error) {
+	q := fmt.Sprintf("is:pr review-requested:%s is:open sort:updated-desc", user)
 	if !since.IsZero() {
 		q += fmt.Sprintf(" updated:>=%s", since.Format("2006-01-02"))
 	}
@@ -570,8 +573,8 @@ func (c *Client) GetTeamReviewRequests(ctx context.Context, org, team string, si
 
 // GetReviewedByUser returns ALL open PRs that the user has reviewed.
 // If since is non-zero, only PRs updated on or after that date are returned.
-func (c *Client) GetReviewedByUser(ctx context.Context, org, user string, since time.Time, filterBots bool, excludedRepos []string) ([]PullRequest, error) {
-	q := fmt.Sprintf("is:pr reviewed-by:%s is:open org:%s sort:updated-desc", user, org)
+func (c *Client) GetReviewedByUser(ctx context.Context, _, user string, since time.Time, filterBots bool, excludedRepos []string) ([]PullRequest, error) {
+	q := fmt.Sprintf("is:pr reviewed-by:%s is:open sort:updated-desc", user)
 	if !since.IsZero() {
 		q += fmt.Sprintf(" updated:>=%s", since.Format("2006-01-02"))
 	}
@@ -595,22 +598,22 @@ func buildQuery(base string, filterBots bool, excludedRepos []string) string {
 }
 
 // GetMyOpenPRsPage returns a single page of open PRs authored by the given user.
-func (c *Client) GetMyOpenPRsPage(ctx context.Context, org, user string, pageSize int, cursor string, filterBots bool, excludedRepos []string) (*PRPage, error) {
-	q := buildQuery(fmt.Sprintf("is:pr author:%s is:open org:%s sort:updated-desc", user, org), filterBots, excludedRepos)
+func (c *Client) GetMyOpenPRsPage(ctx context.Context, _, user string, pageSize int, cursor string, filterBots bool, excludedRepos []string) (*PRPage, error) {
+	q := buildQuery(fmt.Sprintf("is:pr author:%s is:open sort:updated-desc", user), filterBots, excludedRepos)
 	return c.searchPRsPage(ctx, q, pageSize, cursor)
 }
 
 // GetMyRecentMergedPRsPage returns a single page of recently merged PRs.
-func (c *Client) GetMyRecentMergedPRsPage(ctx context.Context, org, user string, since time.Time, pageSize int, cursor string, filterBots bool, excludedRepos []string) (*PRPage, error) {
-	q := buildQuery(fmt.Sprintf("is:pr author:%s is:merged merged:>=%s org:%s sort:updated-desc",
-		user, since.Format("2006-01-02"), org), filterBots, excludedRepos)
+func (c *Client) GetMyRecentMergedPRsPage(ctx context.Context, _, user string, since time.Time, pageSize int, cursor string, filterBots bool, excludedRepos []string) (*PRPage, error) {
+	q := buildQuery(fmt.Sprintf("is:pr author:%s is:merged merged:>=%s sort:updated-desc",
+		user, since.Format("2006-01-02")), filterBots, excludedRepos)
 	return c.searchPRsPage(ctx, q, pageSize, cursor)
 }
 
 // GetReviewRequestsPage returns a single page of review requests for the user.
 // If since is non-zero, only PRs updated on or after that date are returned.
-func (c *Client) GetReviewRequestsPage(ctx context.Context, org, user string, since time.Time, pageSize int, cursor string, filterBots bool, excludedRepos []string) (*PRPage, error) {
-	q := fmt.Sprintf("is:pr review-requested:%s is:open org:%s sort:updated-desc", user, org)
+func (c *Client) GetReviewRequestsPage(ctx context.Context, _, user string, since time.Time, pageSize int, cursor string, filterBots bool, excludedRepos []string) (*PRPage, error) {
+	q := fmt.Sprintf("is:pr review-requested:%s is:open sort:updated-desc", user)
 	if !since.IsZero() {
 		q += fmt.Sprintf(" updated:>=%s", since.Format("2006-01-02"))
 	}
@@ -629,8 +632,8 @@ func (c *Client) GetTeamReviewRequestsPage(ctx context.Context, org, team string
 
 // GetReviewedByUserPage returns a single page of PRs reviewed by the user.
 // If since is non-zero, only PRs updated on or after that date are returned.
-func (c *Client) GetReviewedByUserPage(ctx context.Context, org, user string, since time.Time, pageSize int, cursor string, filterBots bool, excludedRepos []string) (*PRPage, error) {
-	q := fmt.Sprintf("is:pr reviewed-by:%s is:open org:%s sort:updated-desc", user, org)
+func (c *Client) GetReviewedByUserPage(ctx context.Context, _, user string, since time.Time, pageSize int, cursor string, filterBots bool, excludedRepos []string) (*PRPage, error) {
+	q := fmt.Sprintf("is:pr reviewed-by:%s is:open sort:updated-desc", user)
 	if !since.IsZero() {
 		q += fmt.Sprintf(" updated:>=%s", since.Format("2006-01-02"))
 	}
@@ -741,9 +744,13 @@ func (c *Client) GetMyRecentMergedPRsMultiRepoPage(ctx context.Context, repos []
 }
 
 // GetReviewRequestsMultiRepoPage returns a single page of review requests
-// across all specified repos.
-func (c *Client) GetReviewRequestsMultiRepoPage(ctx context.Context, repos []string, user string, since time.Time, pageSize int, cursor string, filterBots bool) (*PRPage, error) {
-	q := fmt.Sprintf("is:pr review-requested:%s is:open sort:updated-desc%s", user, buildRepoScope(repos))
+// across all specified repos. directOnly excludes requests addressed only to teams.
+func (c *Client) GetReviewRequestsMultiRepoPage(ctx context.Context, repos []string, user string, since time.Time, pageSize int, cursor string, filterBots, directOnly bool) (*PRPage, error) {
+	reviewer := "review-requested:" + user
+	if directOnly {
+		reviewer = "user-review-requested:@me"
+	}
+	q := fmt.Sprintf("is:pr %s is:open sort:updated-desc%s", reviewer, buildRepoScope(repos))
 	if !since.IsZero() {
 		q += fmt.Sprintf(" updated:>=%s", since.Format("2006-01-02"))
 	}

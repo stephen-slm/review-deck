@@ -25,6 +25,7 @@ export function GlobalSettingsPage() {
   const { isAuthenticated, user, error, login, logout, clearError } = useAuthStore();
   const { theme, loadTheme, setTheme, cacheTTLMinutes, loadCacheTTL, setCacheTTL, pollIntervalMinutes, loadPollInterval, setPollInterval, prRefreshIntervalSeconds, loadPRRefreshInterval, setPRRefreshInterval, aiReviewPrompt, loadAiReviewPrompt, setAiReviewPrompt, aiReviewTimeoutMinutes, loadAiReviewTimeout, setAiReviewTimeout, aiDescriptionPrompt, loadAiDescriptionPrompt, setAiDescriptionPrompt, aiTitlePrompt, loadAiTitlePrompt, setAiTitlePrompt, prSizeThresholds, loadPRSizeThresholds, setPRSizeThresholds, prPageSize, loadPRPageSize, setPRPageSize } = useSettingsStore();
   const { loadRepos } = useRepoStore();
+  const { reviewsJustMe, setReviewsJustMe } = useSettingsStore();
 
   const [activeTab, setActiveTab] = useState<GlobalTab>("general");
   const [token, setToken] = useState("");
@@ -294,7 +295,36 @@ export function GlobalSettingsPage() {
               </div>
 
               <div className="rounded-lg border border-border bg-card p-3 space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <p id="reviews-just-me-label" className="text-sm font-medium text-foreground">
+                      Reviews: Just me
+                    </p>
+                    <p id="reviews-just-me-description" className="mt-0.5 text-xs text-muted-foreground">
+                      Only show pull requests explicitly requesting your review across all
+                      repositories. Excludes team-only requests and PRs you have already
+                      reviewed unless your review is requested again.
+                    </p>
+                  </div>
+                  <button
+                    role="switch"
+                    aria-checked={reviewsJustMe}
+                    aria-labelledby="reviews-just-me-label"
+                    aria-describedby="reviews-just-me-description"
+                    onClick={() => setReviewsJustMe(!reviewsJustMe)}
+                    className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:ring-offset-background ${
+                      reviewsJustMe ? "bg-primary" : "bg-muted"
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-background shadow-sm ring-0 transition-transform ${
+                        reviewsJustMe ? "translate-x-4" : "translate-x-0.5"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between border-t border-border pt-4">
                   <div>
                     <p className="text-sm font-medium text-foreground">
                       Page size

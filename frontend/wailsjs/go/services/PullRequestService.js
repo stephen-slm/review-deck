@@ -94,8 +94,8 @@ export function GetReviewRequests(arg1) {
   return window['go']['services']['PullRequestService']['GetReviewRequests'](arg1);
 }
 
-export function GetReviewRequestsAllReposPage(arg1, arg2) {
-  return window['go']['services']['PullRequestService']['GetReviewRequestsAllReposPage'](arg1, arg2);
+export function GetReviewRequestsAllReposPage(arg1, arg2, arg3) {
+  return window['go']['services']['PullRequestService']['GetReviewRequestsAllReposPage'](arg1, arg2, arg3);
 }
 
 export function GetReviewRequestsForRepoPage(arg1, arg2, arg3, arg4) {

@@ -50,7 +50,7 @@ export function GetRepoLabels(arg1:string,arg2:string):Promise<Array<github.Labe
 
 export function GetReviewRequests(arg1:string):Promise<Array<github.PullRequest>>;
 
-export function GetReviewRequestsAllReposPage(arg1:number,arg2:string):Promise<github.PRPage>;
+export function GetReviewRequestsAllReposPage(arg1:number,arg2:string,arg3:boolean):Promise<github.PRPage>;
 
 export function GetReviewRequestsForRepoPage(arg1:string,arg2:string,arg3:number,arg4:string):Promise<github.PRPage>;
 

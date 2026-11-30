@@ -23,6 +23,7 @@ export function useFindPR(nodeId: string | undefined): github.PullRequest | unde
       ...p.myPRs.items,
       ...p.myRecentMerged.items,
       ...p.reviewRequests.items,
+      ...p.directReviewRequests.items,
       ...p.teamReviewRequests.items,
       ...p.reviewedByMe.items,
     ];

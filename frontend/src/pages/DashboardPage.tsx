@@ -263,10 +263,10 @@ export function DashboardPage() {
   }, [loadOrgs]);
 
   useEffect(() => {
-    if (isAuthenticated && orgs.length > 0) {
-      fetchAll(orgs); // uses cache — skips categories that are still fresh
+    if (isAuthenticated) {
+      fetchAll([]); // global — uses cache, skips categories that are still fresh
     }
-  }, [isAuthenticated, orgs, fetchAll]);
+  }, [isAuthenticated, fetchAll]);
 
   // ---- Section focus / vim navigation ----
   const [focusedSection, setFocusedSection] = useState<number>(-1);
@@ -349,20 +349,6 @@ export function DashboardPage() {
           <AlertCircle className="mx-auto h-10 w-10 text-muted-foreground" />
           <p className="mt-3 text-sm text-muted-foreground">
             Connect your GitHub account in Settings to see your dashboard.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  if (orgs.length === 0) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <div className="text-center">
-          <AlertCircle className="mx-auto h-10 w-10 text-muted-foreground" />
-          <p className="mt-3 text-sm text-muted-foreground">
-            Add a GitHub organization in Settings to start tracking pull
-            requests.
           </p>
         </div>
       </div>

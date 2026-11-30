@@ -74,7 +74,7 @@ const LIST_ROUTES = ["/my-prs", "/review-requests", "/flagged"];
 
 /** Collect and deduplicate PRs across all store categories. */
 function collectAllPRs(): github.PullRequest[] {
-  const keys: CacheKey[] = ["myPRs", "myRecentMerged", "reviewRequests", "teamReviewRequests", "reviewedByMe"];
+  const keys: CacheKey[] = ["myPRs", "myRecentMerged", "reviewRequests", "directReviewRequests", "teamReviewRequests", "reviewedByMe"];
   const seen = new Set<string>();
   const result: github.PullRequest[] = [];
   for (const key of keys) {
@@ -95,6 +95,7 @@ function findPRByNodeId(nodeId: string): github.PullRequest | undefined {
     ...p.myPRs.items,
     ...p.myRecentMerged.items,
     ...p.reviewRequests.items,
+    ...p.directReviewRequests.items,
     ...p.teamReviewRequests.items,
     ...p.reviewedByMe.items,
   ];
@@ -188,8 +189,8 @@ function buildCommands(
       icon: RefreshCw,
       action: () => {
         close();
-        const orgs = useSettingsStore.getState().orgs;
-        usePRStore.getState().fetchAll(orgs, true);
+        const { orgs, reviewsJustMe } = useSettingsStore.getState();
+        usePRStore.getState().fetchAll(orgs, true, reviewsJustMe);
       },
     });
   }

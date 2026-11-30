@@ -810,6 +810,7 @@ export const PRDetailPage = memo(function PRDetailPage() {
         const contextPRs = [
           ...p.myPRs.items,
           ...p.reviewRequests.items,
+          ...p.directReviewRequests.items,
           ...p.teamReviewRequests.items,
           ...p.reviewedByMe.items,
         ];
