@@ -240,37 +240,25 @@ pub fn open_terminal(dir: &str) -> Result<()> {
         )));
     }
     let abs = abs.to_string_lossy();
-    if Path::new("/Applications/iTerm.app").exists() {
-        open_iterm2(&abs)
-    } else {
-        open_terminal_app(&abs)
-    }
+    let [iterm, terminal] = terminal_commands(&abs);
+    let run = |(args, what): (Vec<String>, &str)| {
+        run_combined(Command::new("open").args(args), "open", what)
+    };
+    // Fails when iTerm2 is not installed.
+    run(iterm).or_else(|_| run(terminal))
 }
 
-/// The AppleScript that opens an iTerm2 window at `dir`. iTerm2 is addressed by bundle ID:
-/// `application "iTerm2"` (Go's form) fails to compile its terms on current installs
-/// ("A class name can't go after this identifier", -2740). The path is single-quoted for
-/// the shell, then the command is escaped as an AppleScript string literal (`\` and
-/// `"`); Go skipped the second step, which broke paths with `'`, `"` or `\`.
-pub(crate) fn iterm2_script(dir: &str) -> String {
-    let shell_quoted = dir.replace('\'', "'\\''");
-    let command = format!("cd '{shell_quoted}' && exec $SHELL");
-    let literal = command.replace('\\', "\\\\").replace('"', "\\\"");
-    format!(
-        r#"tell application id "com.googlecode.iterm2" to create window with default profile command "{literal}""#
-    )
-}
-
-fn open_iterm2(dir: &str) -> Result<()> {
-    let mut cmd = Command::new("osascript");
-    cmd.arg("-e").arg(iterm2_script(dir));
-    run_combined(&mut cmd, "osascript", "open iTerm2")
-}
-
-fn open_terminal_app(dir: &str) -> Result<()> {
-    let mut cmd = Command::new("open");
-    cmd.args(["-a", "Terminal", dir]);
-    run_combined(&mut cmd, "open", "open Terminal")
+/// `open` arguments for iTerm2, then Terminal.app, opening a window at `dir`. Both
+/// apps open a folder handed to them as a new window there, so there is no Apple Event
+/// and no command to quote. Go scripted iTerm2 with `create window ... command "cd ...
+/// && exec $SHELL"`, which iTerm2 runs without a shell: the session ended at once and
+/// iTerm2's warning about it stalled every later Apple Event.
+fn terminal_commands(dir: &str) -> [(Vec<String>, &'static str); 2] {
+    let args = |flag: &str, app: &str| vec![flag.into(), app.into(), dir.into()];
+    [
+        (args("-b", "com.googlecode.iterm2"), "open iTerm2"),
+        (args("-a", "Terminal"), "open Terminal"),
+    ]
 }
 
 /// Run `cmd`, failing with Go's `"<what>: <err>: <output>"`.
@@ -466,72 +454,20 @@ mod tests {
     }
 
     #[test]
-    fn iterm2_script_escapes_quotes() {
+    fn terminals_open_the_folder_without_scripting() {
+        let [iterm, terminal] = terminal_commands(r#"/tmp/it's "q""#);
         assert_eq!(
-            iterm2_script("/tmp/plain"),
-            r#"tell application id "com.googlecode.iterm2" to create window with default profile command "cd '/tmp/plain' && exec $SHELL""#
+            iterm,
+            (
+                vec![
+                    "-b".to_string(),
+                    "com.googlecode.iterm2".into(),
+                    r#"/tmp/it's "q""#.into()
+                ],
+                "open iTerm2"
+            )
         );
-        assert_eq!(
-            iterm2_script(r#"/tmp/it's "q" \b"#),
-            r#"tell application id "com.googlecode.iterm2" to create window with default profile command "cd '/tmp/it'\\''s \"q\" \\b' && exec $SHELL""#
-        );
-    }
-
-    /// The whole script compiles against the installed iTerm2's terms (without running).
-    #[test]
-    fn iterm2_script_compiles() {
-        if look_path("osacompile").is_none() || !Path::new("/Applications/iTerm.app").exists() {
-            return;
-        }
-        let out_dir = tempfile::tempdir().unwrap();
-        let out = Command::new("osacompile")
-            .arg("-o")
-            .arg(out_dir.path().join("t.scpt"))
-            .arg("-e")
-            .arg(iterm2_script("/tmp"))
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-
-    /// AppleScript decodes the literal back to the shell command, and the shell `cd`s
-    /// into the exact path.
-    #[test]
-    fn iterm2_script_round_trips_through_osascript_and_sh() {
-        if look_path("osascript").is_none() {
-            return;
-        }
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join(r#"it's "q" \b"#);
-        std::fs::create_dir(&dir).unwrap();
-        let script = iterm2_script(dir.to_str().unwrap());
-        // Take the command literal out of the script and let AppleScript evaluate it.
-        let literal = script.split_once("command ").map(|(_, rest)| rest).unwrap();
-        let out = Command::new("osascript")
-            .args(["-e", &format!("return {literal}")])
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let command = String::from_utf8_lossy(&out.stdout).trim_end().to_string();
-        let command = command.replace("exec $SHELL", "pwd -P");
-        let out = Command::new("sh").args(["-c", &command]).output().unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert_eq!(
-            String::from_utf8_lossy(&out.stdout).trim_end(),
-            dir.canonicalize().unwrap().to_str().unwrap()
-        );
+        assert_eq!(terminal.0[..2], ["-a".to_string(), "Terminal".into()]);
     }
 
     #[test]
