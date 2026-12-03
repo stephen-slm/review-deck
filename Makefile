@@ -1,9 +1,8 @@
 CARGO ?= cargo
 NATIVE_PKG := review-deck-native
 NATIVE_APP := target/release/bundle/Review Deck.app
-WAILS_APP := ./build/bin/review-deck.app
 
-.PHONY: build run test lint bundle install wails-build wails-dev
+.PHONY: build run test lint bundle install
 
 ## Build the native app in release mode.
 build:
@@ -30,13 +29,3 @@ bundle:
 install: bundle
 	rm -rf "/Applications/Review Deck.app"
 	ditto "$(NATIVE_APP)" "/Applications/Review Deck.app"
-
-## Build the Wails app and re-sign so native notifications work.
-wails-build:
-	wails build
-	@echo "Re-signing app bundle for macOS notifications..."
-	codesign --force --deep --sign - $(WAILS_APP)
-
-## Start the Wails dev server.
-wails-dev:
-	wails dev
