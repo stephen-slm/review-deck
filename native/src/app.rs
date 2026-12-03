@@ -1,11 +1,11 @@
-//! The window's root view: sidebar, routed content and toasts.
+//! The window's root view: the title bar with the pages, routed content and toasts.
 
 use gpui::{
     App, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, FontWeight, IntoElement,
-    KeyBinding, Menu, MenuItem, SharedString, Subscription, Window, WindowControlArea, actions,
-    div, img, prelude::*, px,
+    KeyBinding, Menu, MenuItem, SharedString, Stateful, Subscription, Window, WindowControlArea,
+    actions, div, img, prelude::*, px,
 };
-use gpui_component::{Icon, IconName, IconNamed, Sizable, tooltip::Tooltip};
+use gpui_component::{Icon, IconName, IconNamed};
 
 use crate::assets::AppIcon;
 use crate::detail::PrDetail;
@@ -16,7 +16,7 @@ use crate::theme::{
     self, CODE_FONT_FAMILY, ColorTheme, PANE_GAP, PANE_RADIUS, Palette, UI_FONT_FAMILY,
     UI_TEXT_SIZE,
 };
-use crate::ui::{self, PANE_HEADER_HEIGHT, markdown, toast};
+use crate::ui::{self, markdown, toast};
 use crate::views::debug_panel::{DebugPanel, ToggleDebugPanel};
 use crate::views::flagged::FlaggedView;
 use crate::views::my_prs::MyPrsView;
@@ -26,8 +26,9 @@ use crate::views::settings::SettingsView;
 use crate::views::shortcuts::{CloseShortcuts, ShortcutsOverlay, ToggleShortcuts};
 
 /// The macOS titlebar strip that hosts the traffic lights, as the React app's 38px spacer.
-pub const TITLEBAR_HEIGHT: f32 = 38.;
-const SIDEBAR_WIDTH: f32 = 224.;
+pub const TITLEBAR_HEIGHT: f32 = 44.;
+/// Room for the traffic lights at the bar's left.
+const TRAFFIC_LIGHTS_WIDTH: f32 = 84.;
 const KEY_CONTEXT: &str = "Root";
 
 actions!(
@@ -403,7 +404,9 @@ impl Root {
         self.state.update(cx, |state, cx| state.navigate(route, cx));
     }
 
-    fn render_sidebar(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+    /// The title bar: the app name and the pages (with badges and their ⌘ keys) after the
+    /// traffic lights, the signed-in user on the right. Empty space drags the window.
+    fn render_header(&self, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let state = self.state.read(cx);
         let current = state.route().clone();
         let signed_in = state.viewer.is_some();
@@ -436,10 +439,11 @@ impl Root {
                     .id(SharedString::from(format!("nav-{}", item.label)))
                     .debug_selector(move || format!("nav-{index}"))
                     .flex()
+                    .flex_shrink_0()
                     .items_center()
                     .gap_2()
                     .px(px(10.))
-                    .py(px(6.))
+                    .py(px(4.))
                     .rounded_md()
                     .font_weight(FontWeight::MEDIUM)
                     .cursor_pointer()
@@ -455,7 +459,7 @@ impl Root {
                         this.navigate(route.clone(), cx)
                     }))
                     .child(Icon::default().path(item.icon).size_4())
-                    .child(div().flex_1().child(item.label))
+                    .child(item.label)
                     .when(signed_in && count > 0, |el| {
                         el.child(
                             div()
@@ -484,7 +488,7 @@ impl Root {
             })
             .collect::<Vec<_>>();
 
-        let footer = match viewer {
+        let account = match viewer {
             Some(viewer) => {
                 let initial = viewer
                     .login
@@ -494,59 +498,38 @@ impl Root {
                     .unwrap_or_default();
                 let avatar = match viewer.avatar_url {
                     Some(url) => img(SharedString::from(url))
-                        .size(px(24.))
+                        .size(px(22.))
                         .rounded_full()
                         .into_any_element(),
                     None => div()
-                        .size(px(24.))
+                        .size(px(22.))
                         .rounded_full()
                         .flex()
                         .items_center()
                         .justify_center()
                         .bg(p.selected)
-                        .text_size(px(12.))
+                        .text_size(px(11.))
                         .font_weight(FontWeight::MEDIUM)
                         .child(initial)
                         .into_any_element(),
                 };
-                let settings_active = current == Route::Settings;
                 div()
+                    .debug_selector(|| "header-account".into())
                     .flex()
+                    .flex_shrink_0()
                     .items_center()
                     .gap_2()
                     .child(avatar)
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
                             .text_size(px(12.))
                             .text_color(p.muted)
                             .child(viewer.login),
                     )
-                    .child(
-                        div()
-                            .id("footer-settings")
-                            .tooltip(|window, cx| Tooltip::new("Global Settings").build(window, cx))
-                            .p_1()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .map(|el| {
-                                if settings_active {
-                                    el.bg(p.selected).text_color(p.text)
-                                } else {
-                                    el.text_color(p.muted)
-                                        .hover(move |s| s.bg(p.raised).text_color(p.text))
-                                }
-                            })
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.navigate(Route::Settings, cx)
-                            }))
-                            .child(Icon::new(IconName::Settings).small()),
-                    )
                     .into_any_element()
             }
             None => div()
+                .flex_shrink_0()
                 .text_size(px(12.))
                 .text_color(p.muted)
                 .child("Not connected")
@@ -554,57 +537,35 @@ impl Root {
         };
 
         div()
-            .debug_selector(|| "sidebar".into())
-            .w(px(SIDEBAR_WIDTH))
-            .h_full()
+            .id("titlebar")
+            .debug_selector(|| "header".into())
+            .h(px(TITLEBAR_HEIGHT))
             .flex_shrink_0()
+            .w_full()
             .flex()
-            .flex_col()
-            .rounded(px(PANE_RADIUS))
-            .border_1()
-            .border_color(p.border_subtle)
-            .bg(p.panel)
+            .items_center()
+            .gap_1()
+            .pl(px(TRAFFIC_LIGHTS_WIDTH))
+            .pr(px(PANE_GAP + 6.))
             .overflow_hidden()
+            .window_control_area(WindowControlArea::Drag)
+            .on_click(|event, window, _| {
+                if event.click_count() == 2 {
+                    window.titlebar_double_click();
+                }
+            })
             .child(
                 div()
-                    .id("sidebar-title")
-                    .h(px(40.))
                     .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .px_4()
-                    .border_b_1()
-                    .border_color(p.border_subtle)
-                    .on_click(|event, window, _| {
-                        if event.click_count() == 2 {
-                            window.titlebar_double_click();
-                        }
-                    })
-                    .child(
-                        div()
-                            .text_size(px(18.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text)
-                            .child("Review Deck"),
-                    ),
+                    .mr_3()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.text)
+                    .child("Review Deck"),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p(px(6.))
-                    .children(nav),
-            )
-            .child(
-                div()
-                    .border_t_1()
-                    .border_color(p.border_subtle)
-                    .p_2()
-                    .child(footer),
-            )
+            .children(nav)
+            .child(div().flex_1())
+            .child(account)
     }
 
     fn render_content(&mut self, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -625,18 +586,6 @@ impl Root {
             .border_color(p.border_subtle)
             .bg(p.panel)
             .overflow_hidden()
-            .child(
-                div()
-                    .h(px(PANE_HEADER_HEIGHT))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .px_4()
-                    .border_b_1()
-                    .border_color(p.border_subtle)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(route.title()),
-            )
             .when_some(self.screen.as_ref().map(Screen::view), |pane, view| {
                 pane.child(div().flex_1().min_h_0().child(view))
             })
@@ -677,7 +626,7 @@ fn placeholder(route: &Route) -> String {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current(cx);
-        let sidebar = self.render_sidebar(p, cx);
+        let header = self.render_header(p, cx);
         let content = self.render_content(p, window, cx);
         div()
             .debug_selector(|| "root".into())
@@ -717,28 +666,14 @@ impl Render for Root {
             .text_color(p.text)
             .text_size(px(UI_TEXT_SIZE))
             .font_family(UI_FONT_FAMILY)
-            .child(
-                div()
-                    .id("titlebar")
-                    .h(px(TITLEBAR_HEIGHT))
-                    .flex_shrink_0()
-                    .w_full()
-                    .window_control_area(WindowControlArea::Drag)
-                    .on_click(|event, window, _| {
-                        if event.click_count() == 2 {
-                            window.titlebar_double_click();
-                        }
-                    }),
-            )
+            .child(header)
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .gap(px(PANE_GAP))
                     .px(px(PANE_GAP))
                     .pb(px(PANE_GAP))
-                    .child(sidebar)
                     .child(content),
             )
             .when(self.debug_open, |el| el.child(self.debug_panel.clone()))
@@ -793,12 +728,12 @@ mod tests {
     }
 
     #[gpui::test]
-    fn clicking_the_sidebar_navigates(cx: &mut TestAppContext) {
+    fn clicking_a_header_page_navigates(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
         cx.run_until_parked();
         let flagged = cx
             .debug_bounds("nav-2")
-            .expect("sidebar renders the Flagged item");
+            .expect("the header renders the Flagged item");
         cx.simulate_click(flagged.center(), gpui::Modifiers::none());
         assert_eq!(route(&root, cx), Route::Flagged);
     }

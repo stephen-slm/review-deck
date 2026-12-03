@@ -48,7 +48,7 @@ fn main() {
                     titlebar: Some(TitlebarOptions {
                         title: Some("Review Deck".into()),
                         appears_transparent: true,
-                        traffic_light_position: Some(point(px(14.), px(14.))),
+                        traffic_light_position: Some(point(px(16.), px(15.))),
                     }),
                     app_id: Some("com.reviewdeck.native".into()),
                     ..Default::default()
