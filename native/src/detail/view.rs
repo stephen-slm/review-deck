@@ -28,7 +28,7 @@ use review_deck_core::services::{Core, PrSizeThresholds, ReviewTemplate};
 use super::assign::{LabelPicker, PickerEvent, ReviewerPicker};
 use super::diff_pane::{DiffPane, DiffPaneEvent};
 use super::file_tree::{FileTree, FileTreeEvent, TreeFile};
-use super::threads::ReviewUi;
+use super::threads::{ConversationView, ReviewUi};
 use super::viewed::{MemoryViewedStore, PrViewedStore, ViewedStore};
 use crate::activity::ActivityIndicator;
 use crate::state::AppState;
@@ -66,7 +66,9 @@ actions!(
         FocusConversation,
         FocusFiles,
         FocusCommits,
-        FocusAi
+        FocusAi,
+        FocusTour,
+        FocusActivity
     ]
 );
 
@@ -89,6 +91,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("4", FocusFiles, detail),
         KeyBinding::new("5", FocusCommits, detail),
         KeyBinding::new("6", FocusAi, detail),
+        KeyBinding::new("7", FocusTour, detail),
+        KeyBinding::new("8", FocusActivity, detail),
         KeyBinding::new("shift-j", ScrollDown, detail),
         KeyBinding::new("shift-k", ScrollUp, detail),
         KeyBinding::new("j", SelectNext, detail),
@@ -1043,19 +1047,15 @@ impl PrDetail {
         cx.notify();
     }
 
-    /// Head content for context expansion (`GetFileContent(owner, repo, path, ref)`), at the
-    /// PR's latest known head commit, or its head branch when the commit is unknown.
+    /// Head content for context expansion: `GetFileContent(owner, repo, path, headRef)`
+    /// with the head branch name, as `DiffView` passed `pr.headRef`.
     fn fetch_content(&mut self, path: String, cx: &mut Context<Self>) {
-        let Some(pr) = &self.pr else {
+        let Some(pr) = self.pr.as_ref().filter(|pr| !pr.head_ref.is_empty()) else {
             self.pane
                 .update(cx, |pane, cx| pane.content_failed(&path, cx));
             return;
         };
-        let git_ref = if pr.head_ref_oid.is_empty() {
-            pr.head_ref.clone()
-        } else {
-            pr.head_ref_oid.clone()
-        };
+        let git_ref = pr.head_ref.clone();
         let (owner, repo) = (pr.repo_owner.clone(), pr.repo_name.clone());
         let file = path.clone();
         self.spawn_load(
@@ -1153,6 +1153,7 @@ impl PrDetail {
         }
         self.section = section;
         self.overlay = None;
+        self.ai.tour_focus = false;
         match section {
             Section::Description | Section::Ai => {
                 self.walkthrough_open = true;
@@ -1452,7 +1453,9 @@ impl PrDetail {
                 this.focus_section(Section::Checks, window, cx)
             }))
             .on_action(cx.listener(|this, _: &FocusConversation, window, cx| {
-                this.focus_section(Section::Conversation, window, cx)
+                // Tab 3 was Comments; 8 was Activity.
+                this.focus_section(Section::Conversation, window, cx);
+                this.set_conversation_view(ConversationView::Comments, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusFiles, window, cx| {
                 this.focus_section(Section::Files, window, cx)
@@ -1462,6 +1465,11 @@ impl PrDetail {
             }))
             .on_action(cx.listener(|this, _: &FocusAi, window, cx| {
                 this.focus_section(Section::Ai, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FocusTour, window, cx| this.focus_tour(window, cx)))
+            .on_action(cx.listener(|this, _: &FocusActivity, window, cx| {
+                this.focus_section(Section::Conversation, window, cx);
+                this.set_conversation_view(ConversationView::Activity, cx);
             }))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.move_selection(1, cx)))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.move_selection(-1, cx)))

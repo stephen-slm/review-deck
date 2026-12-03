@@ -5,8 +5,9 @@
 //! Each `start_*` on the [`AiBackend`] (the core's `WorkspaceService`) takes a callback that
 //! runs on a worker thread. Here every start binds its callback to this page's node ID and a
 //! generation number per task kind and forwards events over a channel to the page, which
-//! drops events for another PR or for a request since superseded or cancelled. The web page
-//! listened to global Wails events, so another PR's events could land on it.
+//! drops events for another PR or for a request since superseded. A cancelled run's own error
+//! still lands, as on the web page. The web page listened to global Wails events, so another
+//! PR's events could land on it.
 //!
 //! Generation is offered as the web page offered it: title and description only with a
 //! tracked local clone and both `gh` and `codex` installed; the review when `gh` and `codex`
@@ -474,6 +475,8 @@ pub enum WalkthroughView {
 #[derive(Default)]
 pub struct AiSlot {
     generation: AtomicU64,
+    /// The generation last cancelled; a start of it not yet sent is skipped.
+    cancelled: AtomicU64,
     start: Mutex<()>,
 }
 
@@ -511,6 +514,8 @@ pub struct AiUi {
     pub(super) step_content: HashMap<String, Option<Vec<String>>>,
     pub(super) view: WalkthroughView,
     last_section: Option<Section>,
+    /// Key 7 (the web page's Code Tour tab): the tour is scrolled to and Enter starts it.
+    pub(super) tour_focus: bool,
     pub(super) spinners: HashMap<AiKind, Entity<ActivityIndicator>>,
     /// Findings state, kept with the rest of the AI UI.
     pub(super) findings: super::findings::FindingsUi,
@@ -577,6 +582,7 @@ impl AiUi {
             step_content: HashMap::new(),
             view: WalkthroughView::Overview,
             last_section: None,
+            tour_focus: false,
             spinners,
             findings: Default::default(),
             old_lines: RefCell::new(HashMap::new()),
@@ -786,8 +792,7 @@ impl PrDetail {
         );
     }
 
-    /// One task event. Events for another PR, or from a start since superseded or cancelled,
-    /// are dropped.
+    /// One task event. Events for another PR, or from a start since superseded, are dropped.
     pub fn apply_ai_event(&mut self, message: AiMessage, cx: &mut Context<Self>) {
         if message.node_id != self.node_id || self.ai.generation(message.kind) != message.generation
         {
@@ -904,7 +909,9 @@ impl PrDetail {
         self.spawn_action(
             move |_| {
                 let _started = slot.start.lock().unwrap_or_else(|e| e.into_inner());
-                if slot.generation.load(Ordering::SeqCst) != generation {
+                if slot.generation.load(Ordering::SeqCst) != generation
+                    || slot.cancelled.load(Ordering::SeqCst) == generation
+                {
                     return Ok(());
                 }
                 if kind == AiKind::Review {
@@ -926,13 +933,17 @@ impl PrDetail {
         cx.notify();
     }
 
-    /// Cancel: the task stops and the panel returns to idle; the cancelled task's own error
-    /// event is dropped (the web page showed it as a failure).
+    /// Cancel (`handleCancel*`): the spinner stops at once, then the run's own error
+    /// arrives as the workspace emits it (`"cancelled"`, or `failed to get PR diff: signal:
+    /// killed` while the diff was read) and shows as the panel's failure with Retry, as on
+    /// the web page. A cancelled tour stops silently, so its panel is idle. The generation
+    /// is kept so that error is not dropped; a newer start still drops it.
     pub fn cancel_ai(&mut self, kind: AiKind, cx: &mut Context<Self>) {
-        self.ai.bump(kind);
         if let Some(backend) = &self.ai.backend {
-            // After a start in flight reached the workspace, or before it checks the counter.
             let slot = self.ai.slots[&kind].clone();
+            slot.cancelled
+                .store(slot.generation.load(Ordering::SeqCst), Ordering::SeqCst);
+            // After a start in flight reached the workspace, or before it checks the flag.
             let _started = slot.start.lock().unwrap_or_else(|e| e.into_inner());
             backend.cancel(kind);
         }
@@ -1216,6 +1227,10 @@ impl PrDetail {
             return None;
         }
         let (review, tour) = (&self.ai.review, &self.ai.tour);
+        if self.ai.tour_focus {
+            // The Code Tour tab's `onOpen`: start (or regenerate) unless one is running.
+            return (!tour.running && self.can_generate()).then_some(AiKind::Tour);
+        }
         if review.result.is_none() && !review.running {
             Some(AiKind::Review)
         } else if tour.result.is_none() && !tour.running && self.can_generate() {
@@ -1238,6 +1253,15 @@ impl PrDetail {
                 )
             },
         )
+    }
+
+    /// Key 7: the AI section with the code tour at the top (its first row follows the
+    /// review panel's).
+    pub fn focus_tour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_section(Section::Ai, window, cx);
+        self.ai.tour_focus = true;
+        self.walkthrough_scroll.scroll_to_top_of_item(1);
+        cx.notify();
     }
 
     /// Keeps the walkthrough's view with the focused section, and drops the focused button

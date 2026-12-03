@@ -339,7 +339,7 @@ fn an_unknown_pr_that_fails_to_load_says_so(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn approve_disables_while_running_and_toasts_errors(cx: &mut TestAppContext) {
+fn approve_disables_while_running_and_shows_errors_inline(cx: &mut TestAppContext) {
     let harness = harness();
     harness.fake.on_graphql_response(
         "addPullRequestReview(",
@@ -374,9 +374,8 @@ fn approve_disables_while_running_and_toasts_errors(cx: &mut TestAppContext) {
     });
     assert!(cx.debug_bounds("detail-approve-error").is_some());
     assert!(
-        toasts(&root, cx)
-            .iter()
-            .any(|(m, k)| *k == ToastKind::Error && m.contains("insufficient scopes"))
+        toasts(&root, cx).is_empty(),
+        "inline only, as DetailApproveButton"
     );
 
     // Shift+A approves; success shows "Approved".
@@ -391,6 +390,7 @@ fn approve_disables_while_running_and_toasts_errors(cx: &mut TestAppContext) {
     assert_eq!(sent[1]["input"]["event"], "APPROVE");
     assert!(cx.update(|_, cx| view.read(cx).action_state().approved));
     assert!(cx.debug_bounds("detail-approved").is_some());
+    assert!(toasts(&root, cx).is_empty(), "no success toast either");
 }
 
 #[gpui::test]
@@ -424,9 +424,8 @@ fn request_changes_box_submits_with_cmd_enter(cx: &mut TestAppContext) {
     assert_eq!(sent[0]["input"]["body"], "Please add tests");
     assert_eq!(cx.update(|_, cx| view.read(cx).overlay()), None);
     assert!(
-        toasts(&root, cx)
-            .iter()
-            .any(|(m, k)| *k == ToastKind::Success && m.contains("Requested changes"))
+        toasts(&root, cx).is_empty(),
+        "DetailRequestChangesButton never toasted"
     );
     // Reopened, the box starts empty.
     cx.simulate_keystrokes("d");
@@ -458,9 +457,8 @@ fn merge_squashes_then_goes_back(cx: &mut TestAppContext) {
         Route::MyPrs
     );
     assert!(
-        toasts(&root, cx)
-            .iter()
-            .any(|(m, _)| m.contains("Merged #7"))
+        toasts(&root, cx).is_empty(),
+        "DetailMergeButton never toasted"
     );
 }
 
@@ -621,9 +619,8 @@ fn a_draft_can_be_marked_ready(cx: &mut TestAppContext) {
     assert_eq!(sent[0]["input"]["pullRequestId"], NODE);
     assert!(!cx.update(|_, cx| view.read(cx).pull_request().unwrap().is_draft));
     assert!(
-        toasts(&root, cx)
-            .iter()
-            .any(|(m, _)| m.contains("ready for review"))
+        toasts(&root, cx).is_empty(),
+        "DetailReadyForReviewButton never toasted"
     );
 }
 
@@ -752,7 +749,8 @@ fn expanding_context_fetches_head_content(cx: &mut TestAppContext) {
         .filter(|(url, _)| url.contains("/contents/"))
         .collect();
     assert_eq!(fetched.len(), 1);
-    assert!(fetched[0].0.contains("src/a.rs") && fetched[0].0.contains("ref=head1"));
+    // The branch name, as `DiffView` passed `pr.headRef`, not the head commit.
+    assert!(fetched[0].0.contains("src/a.rs") && fetched[0].0.contains("ref=feat-x"));
     // With the content known, the lines after the last hunk can be shown too.
     assert!(cx.debug_bounds("expand-trailing-0").is_some());
 }
@@ -852,4 +850,55 @@ fn a_stale_list_copy_keeps_the_marks_of_the_fetched_head(cx: &mut TestAppContext
     assert!(cx.update(|_, cx| pane.read(cx).is_viewed("src/a.rs")));
     let row = harness.core.settings().get_setting(&key).unwrap().unwrap();
     assert!(row.contains("head1") && row.contains("src/a.rs"), "{row}");
+}
+
+#[gpui::test]
+fn keys_3_and_8_are_comments_and_activity(cx: &mut TestAppContext) {
+    use super::threads::ConversationView;
+    let harness = harness();
+    let (_root, view, cx) = open_detail(&harness, cx);
+    let at = |view: &Entity<PrDetail>, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let v = view.read(cx);
+            (v.section(), v.conversation_view())
+        })
+    };
+
+    cx.simulate_keystrokes("8");
+    assert_eq!(
+        at(&view, cx),
+        (Section::Conversation, ConversationView::Activity)
+    );
+    cx.simulate_keystrokes("3");
+    assert_eq!(
+        at(&view, cx),
+        (Section::Conversation, ConversationView::Comments)
+    );
+}
+
+#[gpui::test]
+fn mark_ready_from_the_palette_swallows_errors(cx: &mut TestAppContext) {
+    let harness = harness();
+    let mut node = pr_node("Draft", "head1");
+    node["isDraft"] = json!(true);
+    set_pr_node(&harness.fake, node);
+    harness.fake.on_graphql_response(
+        "markPullRequestReadyForReview(",
+        200,
+        r#"{"errors":[{"message":"forbidden"}]}"#,
+    );
+    let (root, view, cx) = open_detail(&harness, cx);
+    cx.update(|_, cx| view.update(cx, |view, cx| view.mark_ready_from_palette(cx)));
+    cx.run_until_parked();
+    assert_eq!(calls(&harness, "markPullRequestReadyForReview(").len(), 1);
+    assert!(cx.update(|_, cx| view.read(cx).action_state().ready_error.is_none()));
+    assert!(toasts(&root, cx).is_empty());
+
+    // The button shows it under itself.
+    click(cx, "detail-ready");
+    assert!(
+        cx.update(|_, cx| view.read(cx).action_state().ready_error.clone())
+            .is_some_and(|e| e.contains("forbidden"))
+    );
+    assert!(toasts(&root, cx).is_empty());
 }

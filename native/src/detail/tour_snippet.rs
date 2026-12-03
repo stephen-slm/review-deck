@@ -200,16 +200,13 @@ impl PrDetail {
         cx.notify();
     }
 
-    /// `GetFileContent(owner, repo, path, headRef)` for a step's expansion.
+    /// `GetFileContent(owner, repo, path, headRef)` for a step's expansion, with the head
+    /// branch name as `CodeTourPanel` passed it.
     fn load_step_content(&mut self, path: String, cx: &mut Context<Self>) {
-        let Some(pr) = &self.pr else {
+        let Some(pr) = self.pr.as_ref().filter(|pr| !pr.head_ref.is_empty()) else {
             return;
         };
-        let git_ref = if pr.head_ref_oid.is_empty() {
-            pr.head_ref.clone()
-        } else {
-            pr.head_ref_oid.clone()
-        };
+        let git_ref = pr.head_ref.clone();
         let (owner, repo) = (pr.repo_owner.clone(), pr.repo_name.clone());
         self.ai.step_content.insert(path.clone(), None);
         let file = path.clone();

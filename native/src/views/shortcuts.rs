@@ -69,7 +69,7 @@ pub const REVIEW_REQUEST_HINTS: &[Hint] = &[hint("x", "hide review request")];
 pub const MY_PRS_HINTS: &[Hint] = &[hint("1/2", "Open / Recently Merged tab")];
 
 pub const DETAIL_HINTS: &[Hint] = &[
-    hint("1-6", "switch tab"),
+    hint("1-8", "switch tab"),
     hint("h/l", "prev/next tab"),
     hint("j/k", "scroll / navigate items"),
     hint("Space", "toggle expand file"),

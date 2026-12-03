@@ -461,8 +461,14 @@ fn stale_and_foreign_events_are_dropped(cx: &mut TestAppContext) {
     assert!(cx.update(|_, cx| view.read(cx).ai().review.result.is_none()));
     assert!(cx.update(|_, cx| view.read(cx).ai().review.running));
 
-    // Cancelled: the task's own late error is dropped and the panel is idle.
+    // Cancelled: the spinner stops, then the run's own "cancelled" error shows as the
+    // failure, as the web page showed it.
     cx.update(|_, cx| view.update(cx, |view, cx| view.cancel_ai(AiKind::Review, cx)));
+    assert_eq!(
+        fake.calls().last().map(String::as_str),
+        Some("cancel Review")
+    );
+    assert!(!cx.update(|_, cx| view.read(cx).ai().review.running));
     fake.emit(
         AiKind::Review,
         AiEvent::ReviewError {
@@ -471,11 +477,34 @@ fn stale_and_foreign_events_are_dropped(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     let review = cx.update(|_, cx| view.read(cx).ai().review.clone());
-    assert!(!review.running && review.error.is_none() && review.result.is_none());
+    assert!(!review.running && review.result.is_none());
+    assert_eq!(review.error.as_deref(), Some("cancelled"));
+    cx.simulate_keystrokes("6");
+    assert!(rendered(cx, "ai-review-retry"));
 
-    // A current start's result lands, through the real callback.
+    // A start since then drops the old run's late events.
     cx.update(|_, cx| view.update(cx, |view, cx| view.generate_review(cx)));
     cx.run_until_parked();
+    let stale = generation;
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.apply_ai_event(
+                AiMessage {
+                    node_id: NODE.into(),
+                    kind: AiKind::Review,
+                    generation: stale,
+                    event: AiEvent::ReviewError {
+                        error: "cancelled".into(),
+                    },
+                },
+                cx,
+            )
+        })
+    });
+    let review = cx.update(|_, cx| view.read(cx).ai().review.clone());
+    assert!(review.running && review.error.is_none());
+
+    // A current start's result lands, through the real callback.
     fake.emit(AiKind::Review, result);
     cx.run_until_parked();
     assert_eq!(cx.update(|_, cx| view.read(cx).visible_findings().len()), 2);
@@ -674,5 +703,33 @@ fn a_reply_opened_in_the_tour_stays_in_the_tour(cx: &mut TestAppContext) {
         cx.update(|_, cx| view.read(cx).reply_target()),
         Some(("T1".into(), ReplyOrigin::Tour)),
         "open under the tour only: the diff's T1 keeps its box closed"
+    );
+}
+
+#[gpui::test]
+fn key_7_opens_the_code_tour_and_enter_starts_it(cx: &mut TestAppContext) {
+    let harness = harness();
+    // No review yet: on key 6 Enter would start the review; on key 7 it is the tour.
+    let fake = Arc::new(FakeAi::default());
+    let (_, view, cx) = open(&harness, fake.clone(), cx);
+    cx.simulate_keystrokes("7");
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert_eq!(v.section(), Section::Ai);
+        assert_eq!(v.walkthrough_view(), WalkthroughView::Ai);
+        assert!(v.ai().tour_focus);
+        assert_eq!(v.ai_enter_target(), Some(AiKind::Tour));
+    });
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(fake.calls(), ["start Tour acme/app#7 PR_1 feat-x"]);
+
+    // Key 6 is the review again.
+    cx.simulate_keystrokes("6");
+    assert!(!cx.update(|_, cx| view.read(cx).ai().tour_focus));
+    assert_eq!(
+        cx.update(|_, cx| view.read(cx).ai_enter_target()),
+        Some(AiKind::Review)
     );
 }

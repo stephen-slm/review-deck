@@ -1,9 +1,11 @@
 //! The detail page's actions: approve, request changes, merge, ready for review, checkout,
 //! terminal, copy and open (`Detail*Button.tsx` and `PRDetailPage.tsx`'s handlers).
 //!
-//! Buttons disable while their request runs. Successes and failures toast, and errors also
-//! stay under the button, as the web buttons showed them. A success updates the PR in place
-//! at once (the approve button turns "Approved", a label appears) and then refreshes.
+//! Buttons disable while their request runs. As on the web page, approve, request changes,
+//! ready for review and merge show their errors under the button and never toast; checkout
+//! and terminal toast (`handleCheckout`, `handleOpenTerminal`), except from the palette,
+//! which swallowed their errors. A success updates the PR in place at once (the approve
+//! button turns "Approved", a label appears) and then refreshes.
 
 use gpui::{ClipboardItem, Context, Window};
 use review_deck_core::github::models::{PullRequest, Review};
@@ -61,13 +63,9 @@ impl PrDetail {
                                 ..Default::default()
                             })
                         });
-                        this.toast(format!("Approved #{}", pr.number), ToastKind::Success, cx);
                         this.refresh(cx);
                     }
-                    Err(error) => {
-                        this.toast(format!("Approve failed: {error}"), ToastKind::Error, cx);
-                        this.actions.approve_error = Some(error);
-                    }
+                    Err(error) => this.actions.approve_error = Some(error),
                 }
             },
             cx,
@@ -104,21 +102,9 @@ impl PrDetail {
                         if this.overlay == Some(super::view::Overlay::RequestChanges) {
                             this.close_overlay(window, cx);
                         }
-                        this.toast(
-                            format!("Requested changes on #{}", pr.number),
-                            ToastKind::Success,
-                            cx,
-                        );
                         this.refresh(cx);
                     }
-                    Err(error) => {
-                        this.toast(
-                            format!("Request changes failed: {error}"),
-                            ToastKind::Error,
-                            cx,
-                        );
-                        this.actions.request_error = Some(error);
-                    }
+                    Err(error) => this.actions.request_error = Some(error),
                 }
             },
             window,
@@ -162,19 +148,10 @@ impl PrDetail {
                 this.actions.merging = false;
                 match result {
                     Ok(outcome) => {
-                        let message = if outcome == "enqueued" {
-                            format!("#{} added to the merge queue", pr.number)
-                        } else {
-                            format!("Merged #{}", pr.number)
-                        };
                         this.actions.merge_result = Some(outcome);
-                        this.toast(message, ToastKind::Success, cx);
                         this.state.update(cx, |state, cx| state.go_back(cx));
                     }
-                    Err(error) => {
-                        this.toast(format!("Merge failed: {error}"), ToastKind::Error, cx);
-                        this.actions.merge_error = Some(error);
-                    }
+                    Err(error) => this.actions.merge_error = Some(error),
                 }
             },
             cx,
@@ -182,8 +159,18 @@ impl PrDetail {
         cx.notify();
     }
 
-    /// `MarkReadyForReview(prNodeId)`.
+    /// `DetailReadyForReviewButton`: `MarkReadyForReview(prNodeId)`, its error under the
+    /// button.
     pub fn mark_ready(&mut self, cx: &mut Context<Self>) {
+        self.run_mark_ready(true, cx);
+    }
+
+    /// The palette's "Mark Ready for Review": `.catch(() => {})`, so a failure shows nowhere.
+    pub fn mark_ready_from_palette(&mut self, cx: &mut Context<Self>) {
+        self.run_mark_ready(false, cx);
+    }
+
+    fn run_mark_ready(&mut self, show_error: bool, cx: &mut Context<Self>) {
         let Some(pr) = self.open_pr().filter(|pr| pr.is_draft).cloned() else {
             return;
         };
@@ -204,20 +191,12 @@ impl PrDetail {
                 match result {
                     Ok(()) => {
                         this.update_pr(|pr| pr.is_draft = false);
-                        this.toast(
-                            format!("#{} is ready for review", pr.number),
-                            ToastKind::Success,
-                            cx,
-                        );
                         this.refresh(cx);
                     }
                     Err(error) => {
-                        this.toast(
-                            format!("Ready for review failed: {error}"),
-                            ToastKind::Error,
-                            cx,
-                        );
-                        this.actions.ready_error = Some(error);
+                        if show_error {
+                            this.actions.ready_error = Some(error);
+                        }
                     }
                 }
             },
@@ -226,8 +205,18 @@ impl PrDetail {
         cx.notify();
     }
 
-    /// `CheckoutPR(owner, repo, number)` in the tracked clone.
+    /// `handleCheckout`: `CheckoutPR(owner, repo, number)` in the tracked clone, toasting
+    /// "Checked out <branch>" or the error.
     pub fn checkout(&mut self, cx: &mut Context<Self>) {
+        self.run_checkout(true, cx);
+    }
+
+    /// The palette's "Checkout Branch": no toast either way (`.catch(() => {})`).
+    pub fn checkout_from_palette(&mut self, cx: &mut Context<Self>) {
+        self.run_checkout(false, cx);
+    }
+
+    fn run_checkout(&mut self, toast: bool, cx: &mut Context<Self>) {
         let (Some(workspace), Some(pr)) = (self.workspace.clone(), self.pr.clone()) else {
             return;
         };
@@ -242,14 +231,18 @@ impl PrDetail {
                     .map(|()| pr.head_ref.clone())
                     .map_err(|e| e.to_string())
             },
-            |this, result, cx| {
+            move |this, result, cx| {
                 this.checking_out = false;
                 match result {
-                    Ok(branch) => {
+                    // Only the page's own checkout refreshes the branch shown; the palette's,
+                    // like React's, does not.
+                    Ok(branch) if toast => {
                         this.toast(format!("Checked out {branch}"), ToastKind::Success, cx);
                         this.current_branch = Some(branch);
                     }
-                    Err(error) => this.toast(error, ToastKind::Error, cx),
+                    Ok(_) => {}
+                    Err(error) if toast => this.toast(error, ToastKind::Error, cx),
+                    Err(_) => {}
                 }
             },
             cx,
@@ -257,8 +250,18 @@ impl PrDetail {
         cx.notify();
     }
 
-    /// `OpenTerminal(owner, repo)` at the tracked clone.
+    /// `handleOpenTerminal`: `OpenTerminal(owner, repo)` at the tracked clone; an error
+    /// toasts.
     pub fn open_terminal(&mut self, cx: &mut Context<Self>) {
+        self.run_open_terminal(true, cx);
+    }
+
+    /// The palette's "Open Terminal in Repo": errors are swallowed.
+    pub fn open_terminal_from_palette(&mut self, cx: &mut Context<Self>) {
+        self.run_open_terminal(false, cx);
+    }
+
+    fn run_open_terminal(&mut self, toast: bool, cx: &mut Context<Self>) {
         let (Some(workspace), Some(pr)) = (self.workspace.clone(), self.pr.clone()) else {
             return;
         };
@@ -268,8 +271,10 @@ impl PrDetail {
                     .open_terminal(&pr.repo_owner, &pr.repo_name)
                     .map_err(|e| e.to_string())
             },
-            |this, result, cx| {
-                if let Err(error) = result {
+            move |this, result, cx| {
+                if let Err(error) = result
+                    && toast
+                {
                     this.toast(error, ToastKind::Error, cx);
                 }
             },

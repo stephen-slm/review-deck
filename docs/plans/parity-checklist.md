@@ -17,7 +17,7 @@ Paths are relative to `native/src`, and core paths are in brackets.
 | Status | Method | Native |
 |---|---|---|
 | [x] | App.SendNotification | views/settings.rs test button → notify.rs |
-| [x] | App.SetPollInterval | views/settings.rs [services/mod.rs `set_poll_interval`] |
+| [x] | App.SetPollInterval | views/settings.rs [services/mod.rs `set_poll_interval`; running poller only, as Go] |
 | [x] | App.SyncOrgMembers | detail/assign.rs, when the member cache is empty [pull_requests.rs] |
 | [x] | AuthService.GetUser | state.rs [services/auth.rs] |
 | [x] | AuthService.IsAuthenticated | state.rs [services/auth.rs] |
@@ -165,19 +165,14 @@ the detail tabs, the structured AI review and dropping AI events for another PR 
   auto-fill would try again on the next render after a failed fetch.
   The native table stops auto-filling while the list error is set. Refresh, a page change
   or a page-size change clears the error, and auto-fill resumes.
-- **CodeRabbit layout.** React's eight detail tabs are now six focusable sections. Code
-  tour lives in the AI section (key 6), and Activity is a view inside Conversation, so
-  keys 7 and 8 are gone.
+- **CodeRabbit layout.** React's eight detail tabs are now six focusable sections. Keys
+  7 (the code tour, in the AI section) and 8 (Activity, a view inside Conversation) still
+  work as React's tabs 7 and 8 did.
 - **Structured AI review.** Codex returns JSON (`--output-schema`), shown as summary,
   cohorts and inline finding cards. Markdown reviews cached by the Go app still render.
 - **Merge is always squash**, as the React detail page did. The method chooser is gone.
-- **Toasts on success and error** for detail approve, merge and request changes, palette
-  checkout and terminal, and Add Repo. React showed some errors inline and swallowed others.
-- **AI cancel returns to idle** instead of showing "cancelled" as an error. Events for
-  another PR or a superseded run are dropped. React's global events could show another
-  PR's result.
-- **SetPollInterval also saves the interval**, so it survives a restart.
-- **Context expansion reads the head commit**, falling back to the branch name.
+- **AI events for another PR or a superseded run are dropped.** React's global events
+  could show another PR's result.
 - **Excluded repositories apply to all-repos searches.** Go applied them only to the
   per-org searches, which no live page used. Native adds `-repo:` qualifiers to every list
   and poller search, so the setting has an effect.

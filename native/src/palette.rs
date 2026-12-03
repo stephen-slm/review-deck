@@ -52,7 +52,6 @@ use crate::route::Route;
 use crate::state::AppState;
 use crate::theme::{Appearance, CODE_FONT_FAMILY, Palette};
 use crate::ui::badges;
-use crate::ui::toast::ToastKind;
 use crate::views::table;
 
 pub const KEY_CONTEXT: &str = "CommandPalette";
@@ -1282,17 +1281,17 @@ pub fn run(
         }
         CommandKind::Checkout => {
             if let Some(detail) = detail {
-                detail.update(cx, |d, cx| d.checkout(cx));
+                detail.update(cx, |d, cx| d.checkout_from_palette(cx));
             }
         }
         CommandKind::OpenTerminal => {
             if let Some(detail) = detail {
-                detail.update(cx, |d, cx| d.open_terminal(cx));
+                detail.update(cx, |d, cx| d.open_terminal_from_palette(cx));
             }
         }
         CommandKind::MarkReady => {
             if let Some(detail) = detail {
-                detail.update(cx, |d, cx| d.mark_ready(cx));
+                detail.update(cx, |d, cx| d.mark_ready_from_palette(cx));
             }
         }
         CommandKind::AddRepo => add_repo(state.clone(), cx),
@@ -1325,16 +1324,9 @@ fn add_repo(state: Entity<AppState>, cx: &mut App) {
                     .map_err(|e| e.to_string())
             })
             .await;
+        // `repoStore.addRepo` kept a failure in the store's `error`, which nothing showed.
         if let Err(error) = result {
-            state
-                .update(cx, |s, cx| {
-                    s.toast(
-                        format!("Add repository failed: {error}"),
-                        ToastKind::Error,
-                        cx,
-                    );
-                })
-                .ok();
+            eprintln!("review-deck: add repository: {error}");
         }
     })
     .detach();
