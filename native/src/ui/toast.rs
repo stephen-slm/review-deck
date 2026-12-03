@@ -119,12 +119,7 @@ fn toast_item(toast: Toast, state: Entity<AppState>, p: Palette) -> impl IntoEle
                     state.update(cx, |state, cx| state.dismiss_toast(id, cx));
                 })
         })
-        .child(
-            icon.small()
-                .text_color(color)
-                .mt(px(2.))
-                .flex_shrink_0(),
-        )
+        .child(icon.small().text_color(color).mt(px(2.)).flex_shrink_0())
         .child(
             div()
                 .flex_1()

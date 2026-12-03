@@ -5,14 +5,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{AppContext, Context, SharedString, Task};
+use review_deck_core::ai::WorkspaceService;
+use review_deck_core::github::models::ViewerInfo;
+use review_deck_core::services::{Core, Notification, PollEvent, PollResult};
 
-use crate::preferences::{MemoryPreferences, PreferenceStore};
+use crate::debug_log::{DebugLog, LogLevel};
+use crate::preferences::{CorePreferences, MemoryPreferences, PreferenceStore};
 use crate::route::{Navigator, Route};
 use crate::theme::Appearance;
 use crate::ui::toast::{DEFAULT_DURATION, ToastAction, ToastKind, Toasts};
-
-/// The engine handle. Task 6 replaces this with `review_deck_core::services::Core`.
-pub type CoreHandle = ();
 
 /// The signed-in GitHub user shown in the sidebar.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -20,6 +21,17 @@ pub struct Viewer {
     pub login: String,
     pub name: Option<String>,
     pub avatar_url: Option<String>,
+}
+
+impl From<ViewerInfo> for Viewer {
+    fn from(info: ViewerInfo) -> Self {
+        let non_empty = |s: String| (!s.is_empty()).then_some(s);
+        Self {
+            login: info.login,
+            name: non_empty(info.name),
+            avatar_url: non_empty(info.avatar_url),
+        }
+    }
 }
 
 /// Sidebar badge counts; zero hides a badge.
@@ -31,13 +43,27 @@ pub struct BadgeCounts {
 }
 
 pub struct AppState {
-    pub core: Option<Arc<CoreHandle>>,
+    pub core: Option<Arc<Core>>,
+    pub workspace: Option<Arc<WorkspaceService>>,
     pub navigator: Navigator,
     pub toasts: Toasts,
     pub viewer: Option<Viewer>,
     pub badges: BadgeCounts,
     pub preferences: Arc<dyn PreferenceStore>,
     pub appearance: Appearance,
+    /// The last login failure (`authStore.error`), shown by onboarding and settings.
+    pub auth_error: Option<String>,
+    /// A login request is in flight.
+    pub login_pending: bool,
+    pub debug_log: DebugLog,
+    pub debug_panel_open: bool,
+    /// The latest poller snapshot (`poller:update`). The web app ignored poller events;
+    /// kept for the list screens.
+    pub last_poll: Option<PollResult>,
+    /// Changes the poller found in its latest cycle (`poller:notifications`).
+    pub poll_notifications: Vec<Notification>,
+    /// The PR lists behind My PRs, Reviews and Flagged (`prStore`).
+    pub prs: crate::prs::PrStore,
     generations: HashMap<SharedString, u64>,
     // The latest task per key; superseded ones are detached and their results ignored.
     tasks: HashMap<SharedString, Task<()>>,
@@ -48,6 +74,7 @@ impl AppState {
         let appearance = Appearance::from_setting(&preferences.theme().unwrap_or_default());
         Self {
             core: None,
+            workspace: None,
             // As App.tsx: unauthenticated users land on onboarding.
             navigator: Navigator::new(Route::Onboarding),
             toasts: Toasts::default(),
@@ -55,6 +82,13 @@ impl AppState {
             badges: BadgeCounts::default(),
             preferences,
             appearance,
+            auth_error: None,
+            login_pending: false,
+            debug_log: DebugLog::default(),
+            debug_panel_open: false,
+            last_poll: None,
+            poll_notifications: Vec::new(),
+            prs: crate::prs::PrStore::default(),
             generations: HashMap::new(),
             tasks: HashMap::new(),
         }
@@ -64,23 +98,195 @@ impl AppState {
         Self::new(Arc::new(MemoryPreferences::default()))
     }
 
+    /// State backed by `core`, with the theme read from its settings and the signed-in
+    /// viewer restored (App.tsx's startup `checkAuth`): signed-in users start on My PRs,
+    /// everyone else on onboarding.
+    pub fn with_core(core: Arc<Core>) -> Self {
+        let mut state = Self::new(Arc::new(CorePreferences::new(core.clone())));
+        state.workspace = Some(Arc::new(WorkspaceService::new(core.db_handle())));
+        state.core = Some(core);
+        state.check_auth();
+        state
+    }
+
+    /// `authStore.checkAuth`: the cached viewer, if a token is configured.
+    fn check_auth(&mut self) {
+        let Some(core) = self.core.clone() else {
+            return;
+        };
+        self.dlog("auth:checkAuth", "starting");
+        let authed = core.auth().is_authenticated();
+        self.dlog("auth:checkAuth", format!("IsAuthenticated={authed}"));
+        if !authed {
+            self.dlog("auth:checkAuth", "not authenticated");
+            return;
+        }
+        match core.auth().get_user() {
+            Ok(user) => {
+                self.dlog("auth:checkAuth", format!("user={}", user.login));
+                self.viewer = Some(user.into());
+                self.navigator.replace(Route::MyPrs);
+            }
+            Err(error) => {
+                self.debug_log
+                    .push("auth:checkAuth", format!("ERROR: {error}"), LogLevel::Error)
+            }
+        }
+    }
+
+    /// Whether the user may use the app beyond onboarding. Without a core (UI tests of the
+    /// shell) there is nothing to sign in to, so nothing is guarded.
+    pub fn is_signed_in(&self) -> bool {
+        self.core.is_none() || self.viewer.is_some()
+    }
+
+    /// Appends a debug-panel entry (`dlog`).
+    pub fn dlog(&mut self, tag: impl Into<String>, detail: impl Into<String>) {
+        self.debug_log.push(tag, detail, LogLevel::Debug);
+    }
+
+    pub fn log(
+        &mut self,
+        tag: impl Into<String>,
+        detail: impl Into<String>,
+        level: LogLevel,
+        cx: &mut Context<Self>,
+    ) {
+        self.debug_log.push(tag, detail, level);
+        if self.debug_panel_open {
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_debug_panel(&mut self, cx: &mut Context<Self>) {
+        self.debug_panel_open = !self.debug_panel_open;
+        cx.notify();
+    }
+
+    pub fn set_debug_panel_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.debug_panel_open != open {
+            self.debug_panel_open = open;
+            cx.notify();
+        }
+    }
+
+    /// Records a poller message.
+    pub fn apply_poll_event(&mut self, event: PollEvent, cx: &mut Context<Self>) {
+        match event {
+            PollEvent::Notifications(notifications) => self.poll_notifications = notifications,
+            PollEvent::Update(result) => {
+                if !result.error.is_empty() {
+                    self.debug_log.push(
+                        "poller",
+                        format!("ERROR: {}", result.error),
+                        LogLevel::Warn,
+                    );
+                }
+                self.last_poll = Some(result);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Sidebar badge counts; the list screens compute them from their loaded pages, as
+    /// Sidebar.tsx does.
+    pub fn set_badges(&mut self, badges: BadgeCounts, cx: &mut Context<Self>) {
+        if self.badges != badges {
+            self.badges = badges;
+            cx.notify();
+        }
+    }
+
+    /// `authStore.login`: validates and stores `token`, then signs in. Failures land in
+    /// [`AppState::auth_error`].
+    pub fn login(&mut self, token: String, cx: &mut Context<Self>) {
+        let Some(core) = self.core.clone() else {
+            return;
+        };
+        self.dlog("auth:login", "starting");
+        self.auth_error = None;
+        self.login_pending = true;
+        cx.notify();
+        self.spawn_background(
+            "auth:login",
+            move || core.auth().login(&token).map_err(|e| e.to_string()),
+            |state, result, cx| {
+                state.login_pending = false;
+                match result {
+                    Ok(viewer) => {
+                        state.dlog("auth:login", format!("OK user={}", viewer.login));
+                        state.auth_error = None;
+                        state.set_viewer(Some(viewer.into()), cx);
+                    }
+                    Err(message) => {
+                        state.debug_log.push(
+                            "auth:login",
+                            format!("ERROR: {message}"),
+                            LogLevel::Error,
+                        );
+                        state.viewer = None;
+                        state.auth_error = Some(message);
+                    }
+                }
+            },
+            cx,
+        );
+    }
+
+    /// `authStore.logout`: forgets the token and viewer.
+    pub fn logout(&mut self, cx: &mut Context<Self>) {
+        if let Some(core) = &self.core
+            && let Err(error) = core.auth().logout()
+        {
+            self.debug_log
+                .push("auth:logout", format!("ERROR: {error}"), LogLevel::Error);
+        }
+        self.invalidate("auth:login");
+        self.login_pending = false;
+        self.auth_error = None;
+        self.badges = BadgeCounts::default();
+        self.reset_prs();
+        self.set_viewer(None, cx);
+    }
+
+    pub fn clear_auth_error(&mut self, cx: &mut Context<Self>) {
+        if self.auth_error.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Screens a signed-out user may open: onboarding, and settings with its own
+    /// sign-in form.
+    fn allowed_signed_out(route: &Route) -> bool {
+        matches!(route, Route::Onboarding | Route::Settings)
+    }
+
     pub fn route(&self) -> &Route {
         self.navigator.current()
     }
 
     pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
+        if !self.is_signed_in() && !Self::allowed_signed_out(&route) {
+            return;
+        }
         if self.navigator.push(route) {
             cx.notify();
         }
     }
 
     pub fn replace_route(&mut self, route: Route, cx: &mut Context<Self>) {
+        if !self.is_signed_in() && !Self::allowed_signed_out(&route) {
+            return;
+        }
         if self.navigator.replace(route) {
             cx.notify();
         }
     }
 
     pub fn go_back(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.is_signed_in() {
+            return false;
+        }
         let moved = self.navigator.back();
         if moved {
             cx.notify();
@@ -275,7 +481,12 @@ mod tests {
         cx.executor().advance_clock(Duration::from_millis(1));
         cx.run_until_parked();
         state.read_with(cx, |state, _| {
-            let messages: Vec<_> = state.toasts.items().iter().map(|t| t.message.clone()).collect();
+            let messages: Vec<_> = state
+                .toasts
+                .items()
+                .iter()
+                .map(|t| t.message.clone())
+                .collect();
             assert_eq!(messages, ["Sticky"]);
         });
     }

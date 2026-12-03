@@ -6,6 +6,7 @@
 //! cheap to create, so call `core.pull_requests().get_my_prs_page(..)` and so on.
 
 mod auth;
+pub mod clipboard;
 pub mod filters;
 pub mod flags;
 pub mod format;
@@ -15,6 +16,7 @@ pub mod pr_size;
 mod pull_requests;
 mod repos;
 mod settings;
+pub mod table;
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -46,7 +48,7 @@ const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 /// State shared between the services and the poller thread.
 pub(crate) struct Shared {
-    pub(crate) db: Db,
+    pub(crate) db: Arc<Db>,
     /// The client and its generation, bumped on every login and logout.
     client: RwLock<(u64, Option<Client>)>,
     factory: ClientFactory,
@@ -123,7 +125,7 @@ impl Core {
     fn open_with_factory(db: Db, factory: ClientFactory) -> Result<Self> {
         db.migrate()?;
         let shared = Arc::new(Shared {
-            db,
+            db: Arc::new(db),
             client: RwLock::new((0, None)),
             factory,
             log: RwLock::new(None),
@@ -149,6 +151,12 @@ impl Core {
 
     pub fn db(&self) -> &Db {
         &self.shared.db
+    }
+
+    /// A shared handle to the database, for services such as
+    /// [`crate::ai::WorkspaceService`] that keep their own reference.
+    pub fn db_handle(&self) -> Arc<Db> {
+        self.shared.db.clone()
     }
 
     /// The current GitHub client, if logged in.

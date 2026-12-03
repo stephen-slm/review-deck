@@ -74,7 +74,9 @@ mod tests {
 
     #[test]
     fn every_bundled_icon_is_present() {
-        for name in ["go", "rust", "ts", "react", "js", "markdown", "json", "proto", "document"] {
+        for name in [
+            "go", "rust", "ts", "react", "js", "markdown", "json", "proto", "document",
+        ] {
             assert!(ICONS.contains_key(name), "{name}");
         }
     }

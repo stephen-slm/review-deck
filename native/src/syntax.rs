@@ -197,10 +197,8 @@ mod tests {
 
     #[test]
     fn go_syntax_uses_semantic_colors_in_all_themes() {
-        let highlighted = highlight_lines(
-            "go",
-            ["package main", "var message = \"hello\"", "// note"],
-        );
+        let highlighted =
+            highlight_lines("go", ["package main", "var message = \"hello\"", "// note"]);
         for (line, offset, dark, ayu, light) in [
             (0, 0, nord::KEYWORD, ayu::KEYWORD, light::KEYWORD),
             (1, 15, nord::ADDED, ayu::ADDED, light::STRING),

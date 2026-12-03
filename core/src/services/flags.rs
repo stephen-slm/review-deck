@@ -542,8 +542,12 @@ mod tests {
             .unwrap();
         assert_eq!(rules.len(), 2);
         let stored = db.get_setting(GLOBAL_KEY).unwrap().unwrap();
-        assert!(
-            stored.starts_with(r#"[{"enabled":true,"id":"x","type":"future"},"#),
+        // Compare parsed values: key order depends on serde_json's `preserve_order`
+        // feature, which gpui enables in workspace builds.
+        let parsed: Vec<Value> = serde_json::from_str(&stored).unwrap();
+        assert_eq!(
+            parsed[0],
+            serde_json::json!({"enabled": true, "id": "x", "type": "future"}),
             "{stored}"
         );
         assert!(

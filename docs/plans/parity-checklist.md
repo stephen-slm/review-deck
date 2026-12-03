@@ -142,3 +142,16 @@ Legend: `[ ]` not started, `[~]` core done / UI pending, `[x]` done in core and 
 Component-local keys (Enter to submit, Escape to cancel in comment boxes,
 request-changes dialog, settings inputs, onboarding) are covered by the
 component that owns them.
+
+## Deliberate deviations
+
+Places where the native app knowingly differs from the React app.
+
+- **Error banner on every list failure.** The React list pages swallowed most fetch
+  errors (their own fetch, page-change and auto-fill calls only cleared the loading flag;
+  only the store's actions set `error`). The native list screens show the banner for any
+  failed list fetch, page change, auto-fill or merge, so a failure is never silent.
+- **Auto-fill pauses on error.** When table filters leave a page short, React's
+  auto-fill would try again on the next render after a failed fetch.
+  The native table stops auto-filling while the list error is set. Refresh, a page change
+  or a page-size change clears the error, and auto-fill resumes.

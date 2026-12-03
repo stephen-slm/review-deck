@@ -1,6 +1,8 @@
 //! Shared UI pieces, adapted from Peeker's `ui.rs`.
 
+pub mod badges;
 pub mod markdown;
+pub mod pr_size;
 pub mod toast;
 
 use gpui::{Div, FontWeight, Hsla, SharedString, div, prelude::*, px, relative};

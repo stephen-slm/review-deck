@@ -89,6 +89,24 @@ pub trait Transport: Send + Sync {
     fn graphql(&self, request: &GraphQlRequest) -> Result<HttpResponse>;
     /// GET an absolute URL with the token, optionally setting `Accept`.
     fn get(&self, url: &str, accept: Option<&str>) -> Result<HttpResponse>;
+
+    /// Like [`Transport::get`], failing once the body passes `max_bytes`. Transports that
+    /// stream override this to stop reading early.
+    fn get_limited(&self, url: &str, max_bytes: usize) -> Result<HttpResponse> {
+        let response = self.get(url, None)?;
+        check_body_size(response.body.len() as u64, max_bytes)?;
+        Ok(response)
+    }
+}
+
+/// Images larger than this are refused (`Client::fetch_image`).
+pub const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+
+fn check_body_size(len: u64, max_bytes: usize) -> Result<()> {
+    if len > max_bytes as u64 {
+        return Err(GithubError::Other(format!("response body exceeds {max_bytes} bytes")).into());
+    }
+    Ok(())
 }
 
 /// The real transport: reqwest with a bearer token.
@@ -117,7 +135,17 @@ impl HttpTransport {
     }
 
     fn send(&self, request: reqwest::blocking::RequestBuilder) -> Result<HttpResponse> {
-        let response = request
+        self.send_limited(request, None)
+    }
+
+    /// Sends `request`; with `max_bytes`, refuses a larger `Content-Length` and stops
+    /// reading once the body passes the limit.
+    fn send_limited(
+        &self,
+        request: reqwest::blocking::RequestBuilder,
+        max_bytes: Option<usize>,
+    ) -> Result<HttpResponse> {
+        let mut response = request
             .bearer_auth(&self.token)
             .send()
             .map_err(|e| GithubError::Other(e.to_string()))?;
@@ -127,10 +155,25 @@ impl HttpTransport {
             .iter()
             .filter_map(|(k, v)| Some((k.as_str().to_string(), v.to_str().ok()?.to_string())))
             .collect();
-        let body = response
-            .bytes()
-            .map_err(|e| GithubError::Other(e.to_string()))?
-            .to_vec();
+        let body = match max_bytes {
+            None => response
+                .bytes()
+                .map_err(|e| GithubError::Other(e.to_string()))?
+                .to_vec(),
+            Some(max) => {
+                use std::io::Read as _;
+                if let Some(len) = response.content_length() {
+                    check_body_size(len, max)?;
+                }
+                let mut body = Vec::new();
+                (&mut response)
+                    .take(max as u64 + 1)
+                    .read_to_end(&mut body)
+                    .map_err(|e| GithubError::Other(e.to_string()))?;
+                check_body_size(body.len() as u64, max)?;
+                body
+            }
+        };
         Ok(HttpResponse {
             status,
             headers,
@@ -150,6 +193,10 @@ impl Transport for HttpTransport {
             request = request.header(reqwest::header::ACCEPT, accept);
         }
         self.send(request)
+    }
+
+    fn get_limited(&self, url: &str, max_bytes: usize) -> Result<HttpResponse> {
+        self.send_limited(self.http.get(url), Some(max_bytes))
     }
 }
 
@@ -191,12 +238,13 @@ impl Client {
     /// Fetch an image for display with the token, as Go's `ImageProxyMiddleware` did:
     /// only http(s) URLs on GitHub hosts are fetched, so the token never goes elsewhere.
     /// Returns the upstream content type (may be empty) and body. Go forwarded the
-    /// upstream status to the webview; here a non-2xx status is an error.
+    /// upstream status to the webview; here a non-2xx status is an error, as is a body
+    /// over [`MAX_IMAGE_BYTES`].
     pub fn fetch_image(&self, url: &str) -> Result<(String, Vec<u8>)> {
         if !is_allowed_image_url(url) {
             return Err(GithubError::Other(format!("url not allowed: {url}")).into());
         }
-        let response = self.transport.get(url, None)?;
+        let response = self.transport.get_limited(url, MAX_IMAGE_BYTES)?;
         if !(200..300).contains(&response.status) {
             let message = format!("image proxy: upstream returned {}", response.status_line());
             return Err(GithubError::from_status(&response, message).into());
@@ -250,7 +298,7 @@ impl Client {
 const IMAGE_HOSTS: [&str; 2] = ["githubusercontent.com", "github.com"];
 
 /// Go's `isAllowed`: an http(s) URL whose host is, or is a subdomain of, a GitHub host.
-pub(crate) fn is_allowed_image_url(raw: &str) -> bool {
+pub fn is_allowed_image_url(raw: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(raw) else {
         return false;
     };
@@ -570,6 +618,19 @@ mod tests {
             err.github(),
             Some(GithubError::Http { status: 404, .. })
         ));
+    }
+
+    #[test]
+    fn fetch_image_refuses_oversized_bodies() {
+        let fake = FakeTransport::new();
+        let mut big = crate::github::fake::response(200, "");
+        big.body = vec![0; MAX_IMAGE_BYTES + 1];
+        fake.on_get("", big);
+        let client = Client::with_transport(Arc::new(fake));
+        let err = client
+            .fetch_image("https://avatars.githubusercontent.com/u/1")
+            .unwrap_err();
+        assert!(err.to_string().contains("exceeds"), "{err}");
     }
 
     #[test]

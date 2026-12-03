@@ -9,17 +9,14 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, Div, ElementId, FontStyle, FontWeight, InteractiveText, SharedString,
-    StrikethroughStyle, StyledText, TextRun, UnderlineStyle, Window, div, font, img,
-    prelude::*, px, rgb,
+    App, Div, ElementId, FontStyle, FontWeight, InteractiveText, SharedString, StrikethroughStyle,
+    StyledText, TextRun, UnderlineStyle, Window, div, font, img, prelude::*, px, rgb,
 };
 use gpui_component::{Icon, IconName, Sizable};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 use crate::syntax::{self, Span};
-use crate::theme::{
-    ActiveTheme, CODE_FONT, CODE_TEXT_SIZE, ColorTheme, Palette, UI_FONT_FAMILY,
-};
+use crate::theme::{ActiveTheme, CODE_FONT, CODE_TEXT_SIZE, ColorTheme, Palette, UI_FONT_FAMILY};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InlineStyle {
@@ -33,8 +30,14 @@ pub struct InlineStyle {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MdInline {
     /// Hard breaks are `\n` inside the text.
-    Text { text: String, style: InlineStyle },
-    Image { url: String, alt: String },
+    Text {
+        text: String,
+        style: InlineStyle,
+    },
+    Image {
+        url: String,
+        alt: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -351,7 +354,8 @@ impl Builder {
             TagEnd::Paragraph | TagEnd::Heading(_) => self.finish_inline(),
             TagEnd::BlockQuote(_) => {
                 self.finish_inline();
-                if let Some(Frame::Quote(blocks)) = self.pop_frame_if(|f| matches!(f, Frame::Quote(_)))
+                if let Some(Frame::Quote(blocks)) =
+                    self.pop_frame_if(|f| matches!(f, Frame::Quote(_)))
                 {
                     self.push_block(MdBlock::Quote(blocks));
                 }
@@ -444,13 +448,15 @@ impl Builder {
         self.finish_inline();
         while self.frames.len() > 1 {
             match self.frames.pop() {
-                Some(Frame::Details { id, summary, blocks }) => {
-                    self.push_block(MdBlock::Details {
-                        id,
-                        summary,
-                        body: blocks,
-                    })
-                }
+                Some(Frame::Details {
+                    id,
+                    summary,
+                    blocks,
+                }) => self.push_block(MdBlock::Details {
+                    id,
+                    summary,
+                    body: blocks,
+                }),
                 Some(Frame::Quote(blocks)) => self.push_block(MdBlock::Quote(blocks)),
                 Some(Frame::Item { checked, blocks }) => {
                     if let Some(Frame::List { items, .. }) = self.frames.last_mut() {
@@ -576,8 +582,11 @@ impl Builder {
 
     fn close_details(&mut self) {
         self.finish_inline();
-        if let Some(Frame::Details { id, summary, blocks }) =
-            self.frames.pop_if(|f| matches!(f, Frame::Details { .. }))
+        if let Some(Frame::Details {
+            id,
+            summary,
+            blocks,
+        }) = self.frames.pop_if(|f| matches!(f, Frame::Details { .. }))
         {
             self.push_block(MdBlock::Details {
                 id,
@@ -625,9 +634,7 @@ impl Builder {
     fn html_tag(&mut self, tag: &str, block: bool) {
         let closing = tag.starts_with('/');
         let tag = tag.trim_start_matches('/').trim_end_matches('/');
-        let name_end = tag
-            .find(|c: char| c.is_whitespace())
-            .unwrap_or(tag.len());
+        let name_end = tag.find(|c: char| c.is_whitespace()).unwrap_or(tag.len());
         let name = tag[..name_end].to_ascii_lowercase();
         let attributes = &tag[name_end..];
         match (name.as_str(), closing) {
@@ -766,7 +773,11 @@ pub fn render_markdown(
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
-    let theme = cx.try_global::<ActiveTheme>().copied().unwrap_or_default().0;
+    let theme = cx
+        .try_global::<ActiveTheme>()
+        .copied()
+        .unwrap_or_default()
+        .0;
     let mut renderer = Renderer {
         markdown,
         id: id.into(),
@@ -866,9 +877,7 @@ impl<'a> Renderer<'a> {
                 rows,
             } => self.table(alignments, header, rows),
             MdBlock::Rule => div().h(px(1.)).my(px(4.)).bg(p.border_subtle),
-            MdBlock::Details { id, summary, body } => {
-                self.details(*id, summary, body, window, cx)
-            }
+            MdBlock::Details { id, summary, body } => self.details(*id, summary, body, window, cx),
         }
     }
 
@@ -913,10 +922,12 @@ impl<'a> Renderer<'a> {
                     .cursor_pointer()
                     .font_weight(FontWeight::MEDIUM)
                     .hover(move |style| style.bg(p.raised))
-                    .on_click(move |_, _, cx| open.update(cx, |open, cx| {
-                        *open = !*open;
-                        cx.notify();
-                    }))
+                    .on_click(move |_, _, cx| {
+                        open.update(cx, |open, cx| {
+                            *open = !*open;
+                            cx.notify();
+                        })
+                    })
                     .child(
                         Icon::new(if is_open {
                             IconName::ChevronDown
@@ -1010,7 +1021,9 @@ impl<'a> Renderer<'a> {
                     .min_w_0()
                     .px_2()
                     .py(px(6.))
-                    .when(index > 0, |el| el.border_l_1().border_color(p.border_subtle))
+                    .when(index > 0, |el| {
+                        el.border_l_1().border_color(p.border_subtle)
+                    })
                     .child(content),
             );
         }
@@ -1082,7 +1095,11 @@ fn styled_text(
         text_runs.push(TextRun {
             len: chunk.len(),
             font: run_font,
-            color: if style.link.is_some() { p.accent } else { p.text },
+            color: if style.link.is_some() {
+                p.accent
+            } else {
+                p.text
+            },
             background_color: style.code.then_some(p.raised),
             underline: style.link.as_ref().map(|_| UnderlineStyle {
                 thickness: px(1.),
@@ -1178,11 +1195,8 @@ fn checkbox(checked: bool, p: Palette) -> Div {
         .border_1()
         .border_color(if checked { p.accent } else { p.border })
         .when(checked, |el| {
-            el.bg(p.accent).child(
-                Icon::new(IconName::Check)
-                    .xsmall()
-                    .text_color(p.background),
-            )
+            el.bg(p.accent)
+                .child(Icon::new(IconName::Check).xsmall().text_color(p.background))
         })
 }
 
@@ -1384,7 +1398,8 @@ Hidden **text**
 
     #[test]
     fn code_blocks_are_highlighted_in_render_order() {
-        let markdown = Markdown::parse("- item\n\n  ```go\n  package main\n  ```\n\n```\nplain\n```\n");
+        let markdown =
+            Markdown::parse("- item\n\n  ```go\n  package main\n  ```\n\n```\nplain\n```\n");
         assert_eq!(markdown.code.len(), 2);
         assert!(!markdown.code[0][0].is_empty());
     }
@@ -1405,7 +1420,11 @@ Hidden **text**
     }
 
     impl Render for Preview {
-        fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
             div()
                 .size_full()
                 .child(render_markdown(&self.markdown, "preview", window, cx))
@@ -1448,7 +1467,11 @@ Body
         assert_eq!(indices, [(0, 1), (101, 0), (1, 1)]);
         // The Go block keeps its own highlights whichever disclosures are open.
         assert_eq!(markdown.code[1].len(), 1);
-        assert!(markdown.code[1][0].iter().all(|span| span.range.end <= "package main".len()));
+        assert!(
+            markdown.code[1][0]
+                .iter()
+                .all(|span| span.range.end <= "package main".len())
+        );
 
         cx.update(crate::initialize_ui);
         let (_, cx) = cx.add_window_view(|_, _| Preview { markdown });
@@ -1465,7 +1488,10 @@ Body
         cx.simulate_click(first.center(), gpui::Modifiers::none());
         cx.run_until_parked();
         let second_after = cx.debug_bounds("md-details-1").unwrap();
-        assert!(second_after.top() < second.top(), "first closed again, second stays open");
+        assert!(
+            second_after.top() < second.top(),
+            "first closed again, second stays open"
+        );
         // Debug bounds of unrendered elements linger, so check layout rather than absence:
         // the Go block sits right under the closed first header, the second body under its own.
         let go = cx.debug_bounds("md-code-1").unwrap();

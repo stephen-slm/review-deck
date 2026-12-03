@@ -123,7 +123,12 @@ pub struct Palette {
 
 impl Palette {
     pub fn current(cx: &App) -> Self {
-        Self::new(cx.try_global::<ActiveTheme>().copied().unwrap_or_default().0)
+        Self::new(
+            cx.try_global::<ActiveTheme>()
+                .copied()
+                .unwrap_or_default()
+                .0,
+        )
     }
 
     pub fn new(theme: ColorTheme) -> Self {

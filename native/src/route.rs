@@ -16,7 +16,12 @@ pub enum Route {
 impl Route {
     /// Cmd+1..4 targets, as `TAB_ROUTES` in `frontend/src/hooks/useVimNavigation.ts`.
     /// That list has four entries, so Cmd+5 has no destination.
-    pub const TABS: [Route; 4] = [Route::MyPrs, Route::Reviews, Route::Flagged, Route::Settings];
+    pub const TABS: [Route; 4] = [
+        Route::MyPrs,
+        Route::Reviews,
+        Route::Flagged,
+        Route::Settings,
+    ];
 
     pub fn tab(index: usize) -> Option<Route> {
         Self::TABS.get(index).cloned()

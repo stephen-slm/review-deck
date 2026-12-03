@@ -370,7 +370,10 @@ mod tests {
             .unwrap();
         // Returning promptly after cancel shows the pipe was not held open.
         let after_cancel = returned_at.saturating_duration_since(cancelled_at);
-        assert!(after_cancel < PIPE_GRACE, "returned {after_cancel:?} after cancel");
+        assert!(
+            after_cancel < PIPE_GRACE,
+            "returned {after_cancel:?} after cancel"
+        );
         // The grandchild is gone (or a zombie awaiting init) shortly after.
         let gone = (0..200).any(|_| {
             thread::sleep(Duration::from_millis(25));
