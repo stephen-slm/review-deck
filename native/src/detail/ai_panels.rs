@@ -1,6 +1,6 @@
-//! The AI features of the detail page (`PRDetailPage.tsx`'s AI state, `AIReviewPanel.tsx`,
-//! `CodeTourPanel.tsx` and `CodeTourSidebar.tsx`): the summary, title and description
-//! generation panels, the AI review, and the code tour.
+//! The AI features of the detail page (`PRDetailPage.tsx`'s AI state and
+//! `AIReviewPanel.tsx`): the summary, title and description generation panels and the
+//! AI review.
 //!
 //! Each `start_*` on the [`AiBackend`] (the core's `WorkspaceService`) takes a callback that
 //! runs on a worker thread. Here every start binds its callback to this page's node ID and a
@@ -17,7 +17,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
@@ -29,11 +28,9 @@ use gpui::{
 use gpui_component::input::{Input, InputState};
 use gpui_component::{IconName, IconNamed};
 use review_deck_core::ai::{
-    AiEvent, AiReview, AiReviewResult, AiSummaryResult, CODEX_INSTALL_URL, CodeTourResult,
-    WorkspaceService,
+    AiEvent, AiReview, AiReviewResult, AiSummaryResult, CODEX_INSTALL_URL, WorkspaceService,
 };
 use review_deck_core::services::format::time_ago;
-use serde_json::Value;
 
 use super::diff_pane::BlockAnchor;
 use super::header::{icon, kbd};
@@ -64,17 +61,10 @@ pub enum AiKind {
     Summary,
     Title,
     Description,
-    Tour,
 }
 
 impl AiKind {
-    pub const ALL: [Self; 5] = [
-        Self::Review,
-        Self::Summary,
-        Self::Title,
-        Self::Description,
-        Self::Tour,
-    ];
+    pub const ALL: [Self; 4] = [Self::Review, Self::Summary, Self::Title, Self::Description];
 }
 
 /// The PR a task runs for.
@@ -92,7 +82,6 @@ pub struct StartRequest {
 pub trait AiBackend: Send + Sync {
     fn cached_review(&self, node_id: &str) -> Option<AiReviewResult>;
     fn cached_summary(&self, node_id: &str) -> Option<AiSummaryResult>;
-    fn cached_tour(&self, node_id: &str) -> Option<CodeTourResult>;
     fn delete_review(&self, node_id: &str) -> Result<(), String>;
     fn start(
         &self,
@@ -109,14 +98,6 @@ pub trait AiBackend: Send + Sync {
         number: i64,
         body: &str,
     ) -> Result<(), String>;
-    fn append_tour(
-        &self,
-        owner: &str,
-        repo: &str,
-        number: i64,
-        markdown: &str,
-    ) -> Result<(), String>;
-    fn set_tour_comment_id(&self, node_id: &str, comment_id: &str) -> Result<(), String>;
 }
 
 impl AiBackend for WorkspaceService {
@@ -126,10 +107,6 @@ impl AiBackend for WorkspaceService {
 
     fn cached_summary(&self, node_id: &str) -> Option<AiSummaryResult> {
         self.get_ai_summary(node_id).ok().flatten()
-    }
-
-    fn cached_tour(&self, node_id: &str) -> Option<CodeTourResult> {
-        self.get_code_tour(node_id).ok().flatten()
     }
 
     fn delete_review(&self, node_id: &str) -> Result<(), String> {
@@ -143,7 +120,6 @@ impl AiBackend for WorkspaceService {
             AiKind::Summary => self.start_ai_summary(o, n, num, id, on_event),
             AiKind::Title => self.start_generate_title(o, n, num, &r.branch, on_event),
             AiKind::Description => self.start_generate_description(o, n, num, on_event),
-            AiKind::Tour => self.start_code_tour(o, n, num, id, on_event),
         }
         .map_err(|e| e.to_string())
     }
@@ -154,7 +130,6 @@ impl AiBackend for WorkspaceService {
             AiKind::Summary => self.cancel_ai_summary(),
             AiKind::Title => self.cancel_generate_title(),
             AiKind::Description => self.cancel_generate_description(),
-            AiKind::Tour => self.cancel_code_tour(),
         }
     }
 
@@ -171,22 +146,6 @@ impl AiBackend for WorkspaceService {
         body: &str,
     ) -> Result<(), String> {
         self.apply_pr_description(owner, repo, number, body)
-            .map_err(|e| e.to_string())
-    }
-
-    fn append_tour(
-        &self,
-        owner: &str,
-        repo: &str,
-        number: i64,
-        markdown: &str,
-    ) -> Result<(), String> {
-        self.append_code_tour_to_description(owner, repo, number, markdown)
-            .map_err(|e| e.to_string())
-    }
-
-    fn set_tour_comment_id(&self, node_id: &str, comment_id: &str) -> Result<(), String> {
-        self.set_code_tour_comment_id(node_id, comment_id)
             .map_err(|e| e.to_string())
     }
 }
@@ -284,145 +243,6 @@ impl ReviewData {
     }
 }
 
-/// `CodeTourStep` in `types/codeTour.ts`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TourStep {
-    pub title: String,
-    pub description: String,
-    pub file: String,
-    pub start_line: Option<u32>,
-    pub end_line: Option<u32>,
-    pub change_type: Option<String>,
-}
-
-/// `CodeTourData`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CodeTour {
-    pub title: String,
-    pub summary: Option<String>,
-    pub steps: Vec<TourStep>,
-}
-
-impl CodeTour {
-    /// `JSON.parse(tour) as CodeTourData`: an object with a `steps` array.
-    pub fn parse(json: &str) -> Option<Self> {
-        let v: Value = serde_json::from_str(json).ok()?;
-        let text = |v: &Value, key: &str| v[key].as_str().unwrap_or_default().to_owned();
-        let line = |v: &Value, key: &str| {
-            v[key]
-                .as_u64()
-                .filter(|n| *n > 0)
-                .and_then(|n| u32::try_from(n).ok())
-        };
-        let steps = v["steps"]
-            .as_array()?
-            .iter()
-            .map(|s| TourStep {
-                title: text(s, "title"),
-                description: text(s, "description"),
-                file: text(s, "file"),
-                start_line: line(s, "startLine"),
-                end_line: line(s, "endLine"),
-                change_type: s["changeType"]
-                    .as_str()
-                    .filter(|c| !c.is_empty())
-                    .map(str::to_owned),
-            })
-            .collect();
-        Some(Self {
-            title: text(&v, "title"),
-            summary: v["summary"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned),
-            steps,
-        })
-    }
-}
-
-/// A tour with its metadata and parsed markdown.
-#[derive(Clone)]
-pub struct TourData {
-    pub tour: CodeTour,
-    pub cost: f64,
-    /// Seconds.
-    pub duration: f64,
-    pub summary: Option<Markdown>,
-    pub steps: Vec<Markdown>,
-}
-
-impl TourData {
-    fn new(tour: CodeTour, cost: f64, duration: f64) -> Self {
-        Self {
-            summary: tour.summary.as_deref().map(Markdown::parse),
-            steps: tour
-                .steps
-                .iter()
-                .map(|s| Markdown::parse(&s.description))
-                .collect(),
-            tour,
-            cost,
-            duration,
-        }
-    }
-}
-
-/// `githubBlobUrl`.
-pub fn github_blob_url(
-    owner: &str,
-    repo: &str,
-    sha: &str,
-    path: &str,
-    start: Option<u32>,
-    end: Option<u32>,
-) -> String {
-    let mut url = format!("https://github.com/{owner}/{repo}/blob/{sha}/{path}");
-    if let Some(start) = start {
-        url.push_str(&format!("#L{start}"));
-        if let Some(end) = end.filter(|e| *e != start) {
-            url.push_str(&format!("-L{end}"));
-        }
-    }
-    url
-}
-
-/// `tourToMarkdown`: the tour as a PR comment or description block.
-pub fn tour_to_markdown(tour: &CodeTour, owner: &str, repo: &str, sha: &str) -> String {
-    let mut lines: Vec<String> = vec![format!("## 🗺️ Code Tour: {}", tour.title), String::new()];
-    if let Some(summary) = &tour.summary {
-        lines.push(summary.clone());
-        lines.push(String::new());
-    }
-    let can_link = !owner.is_empty() && !repo.is_empty() && !sha.is_empty();
-    let count = tour.steps.len();
-    for (i, step) in tour.steps.iter().enumerate() {
-        lines.push(format!("### Step {}: {}", i + 1, step.title));
-        lines.push(String::new());
-        lines.push(step.description.clone());
-        if !step.file.is_empty() {
-            lines.push(String::new());
-            if can_link {
-                lines.push(github_blob_url(
-                    owner,
-                    repo,
-                    sha,
-                    &step.file,
-                    step.start_line,
-                    step.end_line,
-                ));
-            } else {
-                lines.push(format!("📄 `{}`", step.file));
-            }
-        }
-        lines.push(String::new());
-        if i + 1 < count {
-            lines.push("---".into());
-            lines.push(String::new());
-        }
-    }
-    lines.join("\n")
-}
-
 /// The panels' duration label: `42s`, `2m 5s`.
 pub fn format_duration(seconds: f64) -> Option<String> {
     if seconds <= 0. {
@@ -465,7 +285,7 @@ pub enum WalkthroughView {
     /// The summary, generation panels, review digest, description and reviews.
     #[default]
     Overview,
-    /// The AI review and code tour panels.
+    /// The AI review panels.
     Ai,
 }
 
@@ -490,9 +310,6 @@ pub struct AiUi {
     pub description: TaskState<String>,
     /// The generated description, parsed for the preview.
     pub(super) description_md: Option<Markdown>,
-    pub tour: TaskState<TourData>,
-    /// The PR comment hosting the tour (`tourCommentNodeId`).
-    pub tour_comment_id: String,
     pub applying_title: bool,
     pub applying_description: bool,
     /// The description's Edit mode, and whether it was ever edited (`editableDesc`).
@@ -501,21 +318,8 @@ pub struct AiUi {
     pub description_input: Entity<InputState>,
     /// `focusedAction`: the j/k-focused title or description button.
     pub focused_action: Option<usize>,
-    pub posting_tour: bool,
-    pub tour_posted: bool,
-    pub tour_post_error: Option<String>,
-    pub updating_description: bool,
-    pub description_updated: bool,
-    pub description_update_error: Option<String>,
-    pub(super) step_expansion: HashMap<usize, super::tour_snippet::StepExpansion>,
-    /// The comment form opened from a tour step: the step, path and line.
-    pub(super) tour_composer: Option<(usize, String, u32)>,
-    /// Head file contents for step snippets, by path; `None` while loading.
-    pub(super) step_content: HashMap<String, Option<Vec<String>>>,
     pub(super) view: WalkthroughView,
     last_section: Option<Section>,
-    /// Key 7 (the web page's Code Tour tab): the tour is scrolled to and Enter starts it.
-    pub(super) tour_focus: bool,
     pub(super) spinners: HashMap<AiKind, Entity<ActivityIndicator>>,
     /// Findings state, kept with the rest of the AI UI.
     pub(super) findings: super::findings::FindingsUi,
@@ -563,26 +367,14 @@ impl AiUi {
             title: TaskState::default(),
             description: TaskState::default(),
             description_md: None,
-            tour: TaskState::default(),
-            tour_comment_id: String::new(),
             applying_title: false,
             applying_description: false,
             editing_description: false,
             description_edited: false,
             description_input,
             focused_action: None,
-            posting_tour: false,
-            tour_posted: false,
-            tour_post_error: None,
-            updating_description: false,
-            description_updated: false,
-            description_update_error: None,
-            step_expansion: HashMap::new(),
-            tour_composer: None,
-            step_content: HashMap::new(),
             view: WalkthroughView::Overview,
             last_section: None,
-            tour_focus: false,
             spinners,
             findings: Default::default(),
             old_lines: RefCell::new(HashMap::new()),
@@ -604,7 +396,6 @@ impl AiUi {
             AiKind::Summary => self.summary.running,
             AiKind::Title => self.title.running,
             AiKind::Description => self.description.running,
-            AiKind::Tour => self.tour.running,
         }
     }
 
@@ -614,7 +405,6 @@ impl AiUi {
             AiKind::Summary => self.summary.running = running,
             AiKind::Title => self.title.running = running,
             AiKind::Description => self.description.running = running,
-            AiKind::Tour => self.tour.running = running,
         }
     }
 
@@ -626,10 +416,6 @@ impl AiUi {
             AiKind::Description => {
                 self.description.begin();
                 self.clear_description_edit();
-            }
-            AiKind::Tour => {
-                self.tour.begin();
-                self.step_expansion.clear();
             }
         }
     }
@@ -693,14 +479,14 @@ impl PrDetail {
 
     // ---- Cache and events -----------------------------------------------------------------
 
-    /// The cached review, summary and tour (`GetAIReview`, `GetAISummary`, `GetCodeTour`).
+    /// The cached review and summary (`GetAIReview`, `GetAISummary`).
     /// A task started meanwhile wins over the cache.
     pub(super) fn load_ai_cache(&mut self, cx: &mut Context<Self>) {
         let Some(backend) = self.ai.backend.clone() else {
             return;
         };
         let node = self.node_id.clone();
-        let since: Vec<(AiKind, u64)> = [AiKind::Review, AiKind::Summary, AiKind::Tour]
+        let since: Vec<(AiKind, u64)> = [AiKind::Review, AiKind::Summary]
             .iter()
             .map(|k| (*k, self.ai.generation(*k)))
             .collect();
@@ -711,13 +497,9 @@ impl PrDetail {
                     let dismissed = super::findings::read_dismissed(core, &node, &digest);
                     (r, digest, dismissed)
                 });
-                (
-                    review,
-                    backend.cached_summary(&node),
-                    backend.cached_tour(&node),
-                )
+                (review, backend.cached_summary(&node))
             },
-            move |this, (review, summary, tour), cx| {
+            move |this, (review, summary), cx| {
                 let fresh = |this: &Self, kind: AiKind| {
                     since
                         .iter()
@@ -743,18 +525,6 @@ impl PrDetail {
                     && let Some(cached) = summary.filter(|s| !s.summary.is_empty())
                 {
                     this.ai.summary.result = Some(cached.summary);
-                }
-                if fresh(this, AiKind::Tour) {
-                    match tour {
-                        Some(cached) if !cached.tour.is_empty() => {
-                            if let Some(parsed) = CodeTour::parse(&cached.tour) {
-                                this.ai.tour.result =
-                                    Some(TourData::new(parsed, cached.cost, cached.duration));
-                                this.ai.tour_comment_id = cached.comment_node_id;
-                            }
-                        }
-                        _ => this.ai.tour_comment_id.clear(),
-                    }
                 }
             },
             cx,
@@ -844,22 +614,6 @@ impl PrDetail {
                 ai.focused_action = None;
             }
             AiEvent::DescriptionError { error } => ai.description.fail(error),
-            AiEvent::TourStarted { .. } => ai.begin(AiKind::Tour),
-            AiEvent::TourResult {
-                tour,
-                cost,
-                duration_ms,
-                comment_node_id,
-                ..
-            } => match CodeTour::parse(&tour) {
-                Some(parsed) => {
-                    ai.tour
-                        .succeed(TourData::new(parsed, cost, duration_ms as f64 / 1000.));
-                    ai.tour_comment_id = comment_node_id;
-                }
-                None => ai.tour.fail("Failed to parse tour response".into()),
-            },
-            AiEvent::TourError { error } => ai.tour.fail(error),
         }
         self.sync_spinners(cx);
         if review_changed {
@@ -881,7 +635,7 @@ impl PrDetail {
     // ---- Starting and cancelling ----------------------------------------------------------
 
     /// Starts `kind` unless it is running. The review first deletes the cached one, as
-    /// `handleStartAIReview` did; the tour keeps its row so a re-post updates the comment.
+    /// `handleStartAIReview` did.
     pub fn start_ai(&mut self, kind: AiKind, cx: &mut Context<Self>) {
         let (Some(backend), Some(request)) = (self.ai.backend.clone(), self.start_request()) else {
             return;
@@ -944,8 +698,8 @@ impl PrDetail {
     /// Cancel (`handleCancel*`): the spinner stops at once, then the run's own error
     /// arrives as the workspace emits it (`"cancelled"`, or `failed to get PR diff: signal:
     /// killed` while the diff was read) and shows as the panel's failure with Retry, as on
-    /// the web page. A cancelled tour stops silently, so its panel is idle. The generation
-    /// is kept so that error is not dropped; a newer start still drops it.
+    /// the web page. The generation is kept so that error is not dropped; a newer start
+    /// still drops it.
     pub fn cancel_ai(&mut self, kind: AiKind, cx: &mut Context<Self>) {
         if let Some(backend) = &self.ai.backend {
             let slot = self.ai.slots[&kind].clone();
@@ -1229,26 +983,12 @@ impl PrDetail {
     }
 
     /// What Enter starts on the AI tab: the review when there is none (the AI Review tab's
-    /// `onOpen`), else the code tour when there is none (the Code Tour tab's), else a re-run
-    /// of the review. The button it presses shows a `↵` hint.
+    /// `onOpen`), else a re-run of it. The button it presses shows a `↵` hint.
     pub fn ai_enter_target(&self) -> Option<AiKind> {
         if !self.ai_tools_ready() {
             return None;
         }
-        let (review, tour) = (&self.ai.review, &self.ai.tour);
-        if self.ai.tour_focus {
-            // The Code Tour tab's `onOpen`: start (or regenerate) unless one is running.
-            return (!tour.running && self.can_generate()).then_some(AiKind::Tour);
-        }
-        if review.result.is_none() && !review.running {
-            Some(AiKind::Review)
-        } else if tour.result.is_none() && !tour.running && self.can_generate() {
-            Some(AiKind::Tour)
-        } else if review.result.is_some() && !review.running {
-            Some(AiKind::Review)
-        } else {
-            None
-        }
+        (!self.ai.review.running).then_some(AiKind::Review)
     }
 
     fn enter_hint(&self, kind: AiKind, el: Stateful<Div>, p: Palette) -> Stateful<Div> {
@@ -1262,15 +1002,6 @@ impl PrDetail {
                 )
             },
         )
-    }
-
-    /// Key 7: the AI section with the code tour at the top (its first row follows the
-    /// review panel's).
-    pub fn focus_tour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus_section(Section::Ai, window, cx);
-        self.ai.tour_focus = true;
-        self.walkthrough_scroll.scroll_to_top_of_item(1);
-        cx.notify();
     }
 
     /// Keeps the walkthrough's view with the focused section, and drops the focused button
@@ -1305,118 +1036,7 @@ impl PrDetail {
         })
     }
 
-    // ---- Code tour ------------------------------------------------------------------------
-
-    pub fn generate_tour(&mut self, cx: &mut Context<Self>) {
-        self.start_ai(AiKind::Tour, cx);
-    }
-
-    fn tour_markdown(&self) -> Option<String> {
-        let tour = &self.ai.tour.result.as_ref()?.tour;
-        let pr = self.pr.as_ref()?;
-        Some(tour_to_markdown(
-            tour,
-            &pr.repo_owner,
-            &pr.repo_name,
-            &pr.head_ref_oid,
-        ))
-    }
-
-    /// `handlePostToPR`: updates the tracked comment, or posts one and records its ID.
-    pub fn post_tour(&mut self, cx: &mut Context<Self>) {
-        let Some(markdown) = self.tour_markdown() else {
-            return;
-        };
-        if self.ai.posting_tour || self.ai.tour_posted {
-            return;
-        }
-        let backend = self.ai.backend.clone();
-        let node = self.node_id.clone();
-        let existing = self.ai.tour_comment_id.clone();
-        self.ai.posting_tour = true;
-        self.ai.tour_post_error = None;
-        self.spawn_action(
-            move |core| {
-                let prs = core.pull_requests();
-                if !existing.is_empty() {
-                    return prs
-                        .update_pr_comment(&existing, &markdown)
-                        .map(|_| existing)
-                        .map_err(|e| e.to_string());
-                }
-                let id = prs
-                    .add_pr_comment(&node, &markdown)
-                    .map_err(|e| e.to_string())?;
-                if !id.is_empty()
-                    && let Some(backend) = backend
-                {
-                    let _ = backend.set_tour_comment_id(&node, &id);
-                }
-                Ok(id)
-            },
-            |this, result, cx| {
-                this.ai.posting_tour = false;
-                match result {
-                    Ok(id) => {
-                        if !id.is_empty() {
-                            this.ai.tour_comment_id = id;
-                        }
-                        this.ai.tour_posted = true;
-                        this.flash(|ai| &mut ai.tour_posted, cx);
-                    }
-                    Err(error) => this.ai.tour_post_error = Some(error),
-                }
-            },
-            cx,
-        );
-        cx.notify();
-    }
-
-    /// `handleUpdateDescription`: `AppendCodeTourToDescription`, then a refresh.
-    pub fn append_tour_to_description(&mut self, cx: &mut Context<Self>) {
-        let (Some(backend), Some(request)) = (self.ai.backend.clone(), self.start_request()) else {
-            return;
-        };
-        let Some(markdown) = self.tour_markdown() else {
-            return;
-        };
-        if self.ai.updating_description || self.ai.description_updated || request.number == 0 {
-            return;
-        }
-        self.ai.updating_description = true;
-        self.ai.description_update_error = None;
-        self.spawn_action(
-            move |_| backend.append_tour(&request.owner, &request.repo, request.number, &markdown),
-            |this, result, cx| {
-                this.ai.updating_description = false;
-                match result {
-                    Ok(()) => {
-                        this.ai.description_updated = true;
-                        this.flash(|ai| &mut ai.description_updated, cx);
-                        this.refresh(cx);
-                    }
-                    Err(error) => this.ai.description_update_error = Some(error),
-                }
-            },
-            cx,
-        );
-        cx.notify();
-    }
-
-    /// Clears a "Posted"/"Updated" flag after three seconds.
-    fn flash(&self, flag: fn(&mut AiUi) -> &mut bool, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(3)).await;
-            this.update(cx, |this, cx| {
-                *flag(&mut this.ai) = false;
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// Jumps the diff to a line range (a tour step's or a finding's).
+    /// Jumps the diff to a line range (a finding's).
     pub fn reveal_in_diff(
         &mut self,
         path: &str,
@@ -1603,7 +1223,7 @@ fn error_line(selector: &'static str, error: String, retry: Stateful<Div>, p: Pa
         .child(retry)
 }
 
-/// The red failure box of the review and tour panels.
+/// The red failure box of the AI panels.
 pub(super) fn failure_box(text: String, p: Palette) -> Div {
     div()
         .rounded_lg()
@@ -2171,426 +1791,6 @@ impl PrDetail {
             .child(body)
             .into_any_element()
     }
-
-    /// The code tour's panel parts as separate rows, so the step list can scroll to a step:
-    /// the header (or the gate / idle / progress / error), then the summary, then each step.
-    pub(super) fn render_tour_rows(
-        &self,
-        p: Palette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        if let Some(gate) = tool_gate(self, IconName::Map.path(), "code tours", p) {
-            return vec![gate.into_any_element()];
-        }
-        let tour = &self.ai.tour;
-        let purple = purple();
-        if tour.running {
-            return vec![
-                centred_panel("ai-tour-running", p)
-                    .children(self.spinner(AiKind::Tour))
-                    .child(panel_text(
-                        "Generating tour...",
-                        "AI is creating a guided walkthrough. This may take a few minutes.",
-                        p,
-                    ))
-                    .child(
-                        ai_button("ai-tour-cancel", IconName::CircleX.path(), "Cancel", p)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.cancel_ai(AiKind::Tour, cx)
-                            })),
-                    )
-                    .into_any_element(),
-            ];
-        }
-        if let Some(error) = &tour.error {
-            return vec![
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(failure_box(format!("Tour generation failed: {error}"), p))
-                    .child(
-                        self.enter_hint(
-                            AiKind::Tour,
-                            start_button("ai-tour-retry", IconName::Map.path(), "Retry"),
-                            p,
-                        )
-                        .on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.generate_tour(cx)),
-                        ),
-                    )
-                    .into_any_element(),
-            ];
-        }
-        let Some(data) = tour.result.clone() else {
-            return vec![
-                centred_panel("ai-tour-idle", p)
-                    .border_dashed()
-                    .child(icon(IconName::Map.path(), 32.).text_color(purple.opacity(0.6)))
-                    .child(panel_text(
-                        "Code Tour",
-                        "Generate an AI-guided walkthrough of this pull request.",
-                        p,
-                    ))
-                    .child(
-                        self.enter_hint(
-                            AiKind::Tour,
-                            start_button(
-                                "ai-tour-start",
-                                IconName::Map.path(),
-                                "Generate Code Tour",
-                            ),
-                            p,
-                        )
-                        .on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.generate_tour(cx)),
-                        ),
-                    )
-                    .into_any_element(),
-            ];
-        };
-        let existing = !self.ai.tour_comment_id.is_empty();
-        let posting = self.ai.posting_tour;
-        let posted = self.ai.tour_posted;
-        let post = ai_button(
-            "ai-tour-post",
-            if posting {
-                IconName::LoaderCircle.path()
-            } else if posted {
-                IconName::Check.path()
-            } else {
-                AppIcon::Send.path()
-            },
-            match (posted, existing) {
-                (true, true) => "Updated",
-                (true, false) => "Posted",
-                (false, true) => "Update comment",
-                (false, false) => "Post to PR",
-            },
-            p,
-        )
-        .when(posting || posted, |el| el.opacity(0.5))
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.post_tour(cx)));
-        let updating = self.ai.updating_description;
-        let updated = self.ai.description_updated;
-        let describe = ai_button(
-            "ai-tour-describe",
-            if updating {
-                IconName::LoaderCircle.path()
-            } else if updated {
-                IconName::Check.path()
-            } else {
-                AppIcon::FileText.path()
-            },
-            if updated {
-                "Updated"
-            } else {
-                "Update description"
-            },
-            p,
-        )
-        .when(updating || updated, |el| el.opacity(0.5))
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.append_tour_to_description(cx)));
-        let mut header = div()
-            .debug_selector(|| "ai-tour-header".into())
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(icon(IconName::Map.path(), 14.).text_color(purple))
-                            .child(
-                                div()
-                                    .text_size(px(TEXT_SM))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(data.tour.title.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(meta_row(data.cost, data.duration, None, p))
-                            .child(post)
-                            .child(describe),
-                    ),
-            );
-        if let Some(error) = &self.ai.tour_post_error {
-            header = header.child(failure_box(format!("Failed to post to PR: {error}"), p));
-        }
-        if let Some(error) = &self.ai.description_update_error {
-            header = header.child(failure_box(
-                format!("Failed to update description: {error}"),
-                p,
-            ));
-        }
-        let mut rows = vec![header.into_any_element()];
-        if let Some(summary) = &data.summary {
-            rows.push(
-                card(p)
-                    .child(markdown::render_markdown(
-                        summary,
-                        "ai-tour-summary",
-                        window,
-                        cx,
-                    ))
-                    .into_any_element(),
-            );
-        }
-        let count = data.tour.steps.len();
-        for (index, step) in data.tour.steps.iter().enumerate() {
-            rows.push(
-                self.render_tour_step(
-                    index,
-                    step,
-                    &data.steps[index],
-                    index + 1 < count,
-                    p,
-                    window,
-                    cx,
-                )
-                .into_any_element(),
-            );
-        }
-        rows
-    }
-
-    /// How many rows [`Self::render_tour_rows`] puts before the first step.
-    pub(super) fn tour_rows_before_steps(&self) -> usize {
-        match &self.ai.tour.result {
-            Some(data) if !self.ai.tour.running && self.ai.tour.error.is_none() => {
-                1 + usize::from(data.summary.is_some())
-            }
-            _ => 1,
-        }
-    }
-
-    /// The walkthrough list row of tour step `step`: the review panel row (which carries
-    /// the separator), then the tour rows before the steps.
-    pub(super) fn tour_step_row(&self, step: usize) -> usize {
-        1 + self.tour_rows_before_steps() + step
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn render_tour_step(
-        &self,
-        index: usize,
-        step: &TourStep,
-        description: &Markdown,
-        separator: bool,
-        p: Palette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let purple = purple();
-        let mut section = div()
-            .debug_selector(move || format!("tour-step-{index}"))
-            .flex()
-            .flex_col()
-            .gap_2()
-            .pt_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .size(px(22.))
-                            .flex_shrink_0()
-                            .rounded_full()
-                            .bg(purple)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(TEXT_XS))
-                            .text_color(gpui::white())
-                            .child((index + 1).to_string()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(step.title.clone()),
-                    ),
-            );
-        if !step.file.is_empty() {
-            let file = step.file.clone();
-            let line = step.start_line;
-            let mut badges = div().flex().items_center().gap_2().child(
-                div()
-                    .id(SharedString::from(format!("tour-step-file-{index}")))
-                    .rounded_sm()
-                    .bg(p.raised)
-                    .px_2()
-                    .font_family(CODE_FONT_FAMILY)
-                    .text_size(px(TEXT_XS))
-                    .cursor_pointer()
-                    .hover(move |s| s.text_color(p.accent))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        let path = this.step_file(index).unwrap_or_else(|| file.clone());
-                        this.reveal_in_diff(&path, line, window, cx)
-                    }))
-                    .child(step.file.clone()),
-            );
-            if let (Some(start), Some(end)) = (step.start_line, step.end_line) {
-                badges = badges.child(
-                    div()
-                        .text_size(px(TEXT_XS))
-                        .text_color(p.muted)
-                        .child(format!("L{start}\u{2013}{end}")),
-                );
-            }
-            if let Some(change) = &step.change_type {
-                let (bg, fg) = match change.as_str() {
-                    "added" => (p.added_mark.opacity(0.15), p.added),
-                    "removed" => (p.deleted_mark.opacity(0.15), p.deleted),
-                    "modified" => (p.warning_mark.opacity(0.15), p.warning_mark),
-                    _ => (p.raised, p.muted),
-                };
-                badges = badges.child(
-                    div()
-                        .rounded_full()
-                        .px_2()
-                        .bg(bg)
-                        .text_color(fg)
-                        .text_size(px(TEXT_XS))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(change.clone()),
-                );
-            }
-            section = section.child(badges);
-        }
-        section = section.child(card(p).child(markdown::render_markdown(
-            description,
-            SharedString::from(format!("tour-step-md-{index}")),
-            window,
-            cx,
-        )));
-        if let (Some(start), Some(end)) = (step.start_line, step.end_line)
-            && let Some(snippet) = self.render_step_snippet(index, start, end, p, window, cx)
-        {
-            section = section.child(snippet);
-        }
-        if separator {
-            section = section.child(div().mt_2().border_b_1().border_color(p.border));
-        }
-        section
-    }
-
-    /// `CodeTourSidebar`: the tour's title, metadata, step list and Re-generate.
-    pub(super) fn render_tour_sidebar(&self, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
-        let data = self.ai.tour.result.as_ref()?;
-        if self.ai.tour.running {
-            return None;
-        }
-        let purple = purple();
-        let offset = self.tour_step_row(0);
-        let steps = data.tour.steps.iter().enumerate().map(|(index, step)| {
-            div()
-                .id(SharedString::from(format!("tour-sidebar-step-{index}")))
-                .debug_selector(move || format!("tour-sidebar-step-{index}"))
-                .flex()
-                .items_start()
-                .gap_2()
-                .rounded_md()
-                .px_2()
-                .py(px(5.))
-                .cursor_pointer()
-                .hover(move |s| s.bg(p.raised))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    // `scrollIntoView({ block: "start" })`.
-                    this.walkthrough_scroll
-                        .scroll_to_top_of_item(offset + index);
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .mt(px(1.))
-                        .size(px(16.))
-                        .flex_shrink_0()
-                        .rounded_full()
-                        .bg(p.raised)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(10.))
-                        .text_color(p.muted)
-                        .child((index + 1).to_string()),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(TEXT_XS))
-                        .child(
-                            div()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(step.title.clone()),
-                        )
-                        .when(!step.file.is_empty(), |el| {
-                            el.child(
-                                div()
-                                    .truncate()
-                                    .font_family(CODE_FONT_FAMILY)
-                                    .text_size(px(10.))
-                                    .text_color(p.muted)
-                                    .child(step.file.clone()),
-                            )
-                        }),
-                )
-        });
-        Some(
-            card(p)
-                .debug_selector(|| "tour-sidebar".into())
-                .p(px(10.))
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(icon(IconName::Map.path(), 14.).text_color(purple))
-                        .child(
-                            div()
-                                .text_size(px(TEXT_XS))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.muted)
-                                .child("CODE TOUR"),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(TEXT_SM))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(data.tour.title.clone()),
-                )
-                .child(meta_row(data.cost, data.duration, None, p))
-                .child(div().flex().flex_col().gap_1().children(steps))
-                .child(
-                    ai_button(
-                        "tour-regenerate",
-                        AppIcon::RefreshCw.path(),
-                        "Re-generate",
-                        p,
-                    )
-                    .justify_center()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.generate_tour(cx))),
-                ),
-        )
-    }
 }
 
 fn generated_box(selector: &'static str, label: &'static str, buttons: impl IntoElement) -> Div {
@@ -2681,37 +1881,6 @@ fn start_button(id: &'static str, glyph: SharedString, label: &'static str) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tour_parses_and_converts_to_markdown() {
-        let tour = CodeTour::parse(
-            r#"{"title":"Add retries","summary":"Why.","steps":[
-                {"title":"Loop","description":"Bounded.","file":"src/a.rs","startLine":3,"endLine":9,"changeType":"added"},
-                {"title":"Shape","description":"Cross-cutting.","file":""}]}"#,
-        )
-        .unwrap();
-        assert_eq!(tour.steps[0].start_line, Some(3));
-        assert_eq!(tour.steps[1].change_type, None);
-        assert_eq!(
-            tour_to_markdown(&tour, "acme", "app", "abc"),
-            "## 🗺️ Code Tour: Add retries\n\nWhy.\n\n### Step 1: Loop\n\nBounded.\n\nhttps://github.com/acme/app/blob/abc/src/a.rs#L3-L9\n\n---\n\n### Step 2: Shape\n\nCross-cutting.\n"
-        );
-        assert!(tour_to_markdown(&tour, "", "app", "abc").contains("📄 `src/a.rs`"));
-        assert!(CodeTour::parse("{}").is_none());
-        assert!(CodeTour::parse("not json").is_none());
-    }
-
-    #[test]
-    fn blob_url_single_line() {
-        assert_eq!(
-            github_blob_url("o", "r", "s", "f.rs", Some(4), Some(4)),
-            "https://github.com/o/r/blob/s/f.rs#L4"
-        );
-        assert_eq!(
-            github_blob_url("o", "r", "s", "f.rs", None, None),
-            "https://github.com/o/r/blob/s/f.rs"
-        );
-    }
 
     #[test]
     fn durations_and_costs() {

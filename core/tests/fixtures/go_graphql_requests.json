@@ -514,16 +514,6 @@
     }
   },
   {
-    "name": "update_comment",
-    "query": "mutation($input:UpdateIssueCommentInput!){updateIssueComment(input: $input){issueComment{id}}}",
-    "variables": {
-      "input": {
-        "id": "IC_1",
-        "body": "hi"
-      }
-    }
-  },
-  {
     "name": "reply_to_thread",
     "query": "mutation($input:AddPullRequestReviewThreadReplyInput!){addPullRequestReviewThreadReply(input: $input){comment{id}}}",
     "variables": {

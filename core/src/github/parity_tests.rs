@@ -180,7 +180,6 @@ fn run(name: &str, c: &Client) {
         "request_reviews_teams" => c.request_reviews("PR_1", &[], &strings(&["T1", "T2"])),
         "add_pr_review_thread" => c.add_pr_review_thread("PR_1", "body", "a.go", 7).map(drop),
         "add_comment" => c.add_comment("PR_1", "hi").map(drop),
-        "update_comment" => c.update_comment("IC_1", "hi"),
         "reply_to_thread" => c.reply_to_thread("T_1", "hi").map(drop),
         "mark_ready_for_review" => c.mark_ready_for_review("PR_1"),
         other => panic!("no Rust call for recorded Go request {other:?}"),

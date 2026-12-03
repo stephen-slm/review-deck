@@ -855,7 +855,7 @@ fn a_stale_list_copy_keeps_the_marks_of_the_fetched_head(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn keys_3_and_8_are_comments_and_activity(cx: &mut TestAppContext) {
+fn keys_3_and_7_are_comments_and_activity(cx: &mut TestAppContext) {
     use super::threads::ConversationView;
     let harness = harness();
     let (_root, view, cx) = open_detail(&harness, cx);
@@ -866,7 +866,7 @@ fn keys_3_and_8_are_comments_and_activity(cx: &mut TestAppContext) {
         })
     };
 
-    cx.simulate_keystrokes("8");
+    cx.simulate_keystrokes("7");
     assert_eq!(
         at(&view, cx),
         (Section::Conversation, ConversationView::Activity)

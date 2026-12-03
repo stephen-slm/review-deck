@@ -84,8 +84,6 @@ pub enum ReplyOrigin {
     Inline,
     /// In the conversation: Escape closes the box and clears it.
     List,
-    /// Under a code tour step's snippet; as `Inline`, Escape keeps the text.
-    Tour,
 }
 
 /// Which text box a template goes into.
@@ -372,10 +370,7 @@ impl PrDetail {
         for draft in self.drafts(cx) {
             layout.push((BlockKey::Draft(draft.id), draft.anchor()));
         }
-        // A form opened from a tour step shows there, not in the diff.
-        if let Some(target) = &self.review.composer
-            && !self.composer_in_tour()
-        {
+        if let Some(target) = &self.review.composer {
             layout.push((
                 BlockKey::Composer,
                 BlockAnchor::Line {
@@ -882,8 +877,8 @@ pub(super) fn render_reply_box(
 }
 
 /// `InlineThreadDisplay`.
-/// A thread card in the diff or, with `ReplyOrigin::Tour`, under a tour snippet. The reply
-/// box shows only in the place it was opened from, as there is one reply input.
+/// A thread card in the diff. The reply box shows only in the place it was opened from,
+/// as there is one reply input.
 pub(super) fn render_inline_thread(
     weak: &WeakEntity<PrDetail>,
     thread_id: &str,

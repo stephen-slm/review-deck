@@ -16,7 +16,6 @@ log="$FAKE_DIR/gh.log"
 echo "GH_TOKEN=$GH_TOKEN $*" >> "$log"
 case "$1 $2" in
   "pr diff") printf 'diff --git a/src/lib.rs b/src/lib.rs\n+fn added() {}\n' ;;
-  "pr view") printf '{"body":"Intro text"}' ;;
   "pr edit") printf '%s' "$5" > "$FAKE_DIR/edited" ;;
 esac
 "#;
@@ -38,7 +37,6 @@ case "$input" in
   *"Review this pull request diff:"*)
     printf '%s' '{"summary":"Adds a function.","cohorts":[{"name":"Lib","files":["src/lib.rs"],"summary":"New fn."}],"findings":[{"severity":"refactor","path":"src/lib.rs","start_line":1,"end_line":1,"title":"Empty fn","body":"It does nothing.","suggestion":null}]}' > "$out" ;;
   *"Generate a short concise title"*) printf '"Add helper"\n' > "$out" ;;
-  *"guided code tour"*) printf 'Here you go:\n{"title":"T","summary":"S","steps":[]}\n' > "$out" ;;
   *"TL;DR"*) printf 'It adds a function.' > "$out" ;;
   *) printf 'A description.' > "$out" ;;
 esac
@@ -135,36 +133,6 @@ fn ai_tasks_end_to_end() {
         }
     );
 
-    // Tour: JSON extracted, cached, comment ID preserved across regeneration.
-    let (cb, rx) = channel();
-    svc.start_code_tour("acme", "app", 7, "PR_7", cb).unwrap();
-    next(&rx);
-    let AiEvent::TourResult {
-        tour,
-        comment_node_id,
-        ..
-    } = next(&rx)
-    else {
-        panic!("expected tour result");
-    };
-    assert_eq!(tour, r#"{"title":"T","summary":"S","steps":[]}"#);
-    assert_eq!(comment_node_id, "");
-    svc.set_code_tour_comment_id("PR_7", "IC_1").unwrap();
-    let (cb, rx) = channel();
-    svc.start_code_tour("acme", "app", 7, "PR_7", cb).unwrap();
-    next(&rx);
-    let AiEvent::TourResult {
-        comment_node_id, ..
-    } = next(&rx)
-    else {
-        panic!("expected tour result");
-    };
-    assert_eq!(comment_node_id, "IC_1");
-    assert_eq!(
-        svc.get_code_tour("PR_7").unwrap().unwrap().comment_node_id,
-        "IC_1"
-    );
-
     // Summary and description.
     let (cb, rx) = channel();
     svc.start_ai_summary("acme", "app", 7, "PR_7", cb).unwrap();
@@ -184,15 +152,15 @@ fn ai_tasks_end_to_end() {
         matches!(next(&rx), AiEvent::DescriptionResult { description, .. } if description == "A description.")
     );
 
-    // Appending the tour keeps the existing body and adds the tracked block.
-    svc.append_code_tour_to_description("acme", "app", 7, "## Tour")
+    // Applying a description edits the PR body.
+    svc.apply_pr_description("acme", "app", 7, "New body")
         .unwrap();
     assert_eq!(
         std::fs::read_to_string(tmp.path().join("edited")).unwrap(),
-        "Intro text\n\n<!-- review-deck:code-tour-start -->\n## Tour\n<!-- review-deck:code-tour-end -->"
+        "New body"
     );
 
-    // Cancel kills Codex: the summary reports "cancelled", the tour stops silently.
+    // Cancel kills Codex: the summary reports "cancelled".
     std::fs::write(tmp.path().join("slow"), "").unwrap();
     let (cb, rx) = channel();
     svc.start_ai_summary("acme", "app", 7, "PR_7", cb).unwrap();
@@ -205,13 +173,6 @@ fn ai_tasks_end_to_end() {
             error: "cancelled".into()
         }
     );
-
-    let (cb, rx) = channel();
-    svc.start_code_tour("acme", "app", 7, "PR_7", cb).unwrap();
-    next(&rx);
-    std::thread::sleep(Duration::from_millis(300));
-    svc.cancel_code_tour();
-    assert!(rx.recv_timeout(Duration::from_secs(4)).is_err());
 
     // Starting a review supersedes the running one.
     let (cb1, rx1) = channel();

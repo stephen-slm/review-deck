@@ -71,7 +71,7 @@ pub const MY_PRS_HINTS: &[Hint] = &[hint("1/2", "Open / Recently Merged tab")];
 pub const DETAIL_HINTS: &[Hint] = &[
     hint("1-4", "Walkthrough / Files / Conversation / AI review"),
     hint("5/6", "checks / commits in the rail"),
-    hint("7/8", "code tour / activity"),
+    hint("7", "activity"),
     hint("h/l", "prev/next tab"),
     hint("j/k", "scroll / navigate items"),
     hint("Space", "toggle expand file"),

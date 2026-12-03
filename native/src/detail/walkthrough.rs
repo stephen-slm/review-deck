@@ -1,8 +1,8 @@
 //! The Walkthrough tab (`1`) and the AI review tab (`4`). The Walkthrough holds what the
 //! Description tab held: the AI summary (TL;DR), the title and description generation
-//! panels, the PR description and the reviews. The AI review tab holds the AI Review and
-//! Code Tour tabs' panels; the review's cohort table ([`PrDetail::render_cohorts`]) sits
-//! there with its findings.
+//! panels, the PR description and the reviews. The AI review tab holds the AI Review tab's
+//! panel; the review's cohort table ([`PrDetail::render_cohorts`]) sits there with its
+//! findings.
 
 use gpui::{ClickEvent, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px};
 use gpui_component::tooltip::Tooltip;
@@ -66,39 +66,21 @@ impl PrDetail {
                     })
                     .children(self.render_reviews(p, window, cx)),
             ),
-            WalkthroughView::Ai => {
-                // The separator lives inside the review row so that row indices stay
-                // `1 + tour_rows_before_steps() + step` (see `tour_step_row`).
-                let rows = std::iter::once(
-                    div()
-                        .debug_selector(|| "ai-review-panel".into())
-                        .pb_2()
-                        .border_b_1()
-                        .border_color(p.border_subtle)
-                        .child(self.render_review_panel(p, window, cx))
-                        .into_any_element(),
-                )
-                .chain(self.render_tour_rows(p, window, cx));
-                section.child(
-                    div()
-                        .debug_selector(|| "walkthrough-ai".into())
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .gap_3()
-                        .px_4()
-                        .children(self.render_tour_sidebar(p, cx).map(|sidebar| {
+            WalkthroughView::Ai => section.child(
+                div()
+                    .debug_selector(|| "walkthrough-ai".into())
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .px_4()
+                    .child(
+                        scroll.child(
                             div()
-                                .id("tour-sidebar-scroll")
-                                .w(px(230.))
-                                .flex_shrink_0()
-                                .overflow_y_scroll()
-                                .pb_3()
-                                .child(sidebar)
-                        }))
-                        .child(scroll.children(rows)),
-                )
-            }
+                                .debug_selector(|| "ai-review-panel".into())
+                                .child(self.render_review_panel(p, window, cx)),
+                        ),
+                    ),
+            ),
         };
         section
     }

@@ -8,7 +8,7 @@ Generated from `frontend/src` on 2026-12-03 (live routes only: `/my-prs`,
 `/review-requests`, `/flagged`, `/global-settings`, `/pr/:nodeId`,
 `/onboarding`). Completed the same day, when the Go, Wails and React code was removed.
 
-Legend: `[x]` done.
+Legend: `[x]` done, `[-]` removed on purpose.
 
 Paths are relative to `native/src`, and core paths are in brackets.
 
@@ -24,9 +24,9 @@ Paths are relative to `native/src`, and core paths are in brackets.
 | [x] | AuthService.Login | views/token_form.rs → state.rs [services/auth.rs] |
 | [x] | AuthService.Logout | views/settings.rs, palette.rs → state.rs [services/auth.rs] |
 | [x] | PullRequestService.AddLabels | detail/assign.rs label picker |
-| [x] | PullRequestService.AddPRComment | detail/ai_panels.rs (post code tour), detail/conversation.rs (general comment) |
+| [x] | PullRequestService.AddPRComment | detail/conversation.rs (general comment) |
 | [x] | PullRequestService.ApprovePR | detail/actions.rs `approve` |
-| [x] | PullRequestService.GetFileContent | detail/view.rs `fetch_content` (context expansion), detail/tour_snippet.rs |
+| [x] | PullRequestService.GetFileContent | detail/view.rs `fetch_content` (context expansion) |
 | [x] | PullRequestService.GetFilesSinceCommit | detail/view.rs `load_since_files` |
 | [x] | PullRequestService.GetMyPRsAllReposPage | prs.rs `ListKey::fetch` |
 | [x] | PullRequestService.GetMyPRsPage | core `get_my_prs_page` (per org, with exclusions); the lists show the same PRs through the all-repos search |
@@ -55,7 +55,7 @@ Paths are relative to `native/src`, and core paths are in brackets.
 | [x] | PullRequestService.SubmitBatchReview | detail/composer.rs, detail/pending_review.rs |
 | [x] | PullRequestService.SyncTeamsForOrg | views/settings/tracking.rs (add org, Sync) |
 | [x] | PullRequestService.UnresolveThread | detail/threads.rs |
-| [x] | PullRequestService.UpdatePRComment | detail/ai_panels.rs (update posted tour) |
+| [-] | PullRequestService.UpdatePRComment | Removed: code tour dropped (2026-12-03) |
 | [x] | RepoService.AddRepo | palette.rs |
 | [x] | RepoService.GetTrackedRepos | detail/view.rs (local clone lookup) |
 | [x] | RepoService.RemoveRepo | views/settings/tracking.rs Tracked repositories |
@@ -73,12 +73,12 @@ Paths are relative to `native/src`, and core paths are in brackets.
 | [x] | SettingsService.RemoveTrackedOrg | views/settings/tracking.rs |
 | [x] | SettingsService.SetTeamEnabled | views/settings/tracking.rs Teams |
 | [x] | SettingsService.UpdateReviewPriorityOrder | views/settings/tracking.rs (move up/down) |
-| [x] | WorkspaceService.AppendCodeTourToDescription | detail/ai_panels.rs |
+| [-] | WorkspaceService.AppendCodeTourToDescription | Removed: code tour dropped (2026-12-03) |
 | [x] | WorkspaceService.ApplyPRDescription | detail/ai_panels.rs (Apply, Apply keeping current) |
 | [x] | WorkspaceService.ApplyPRTitle | detail/ai_panels.rs |
 | [x] | WorkspaceService.CancelAIReview | detail/ai_panels.rs |
 | [x] | WorkspaceService.CancelAISummary | detail/ai_panels.rs |
-| [x] | WorkspaceService.CancelCodeTour | detail/ai_panels.rs |
+| [-] | WorkspaceService.CancelCodeTour | Removed: code tour dropped (2026-12-03) |
 | [x] | WorkspaceService.CancelGenerateDescription | detail/ai_panels.rs |
 | [x] | WorkspaceService.CancelGenerateTitle | detail/ai_panels.rs |
 | [x] | WorkspaceService.CheckToolAvailability | detail/view.rs `check_tools` |
@@ -86,16 +86,16 @@ Paths are relative to `native/src`, and core paths are in brackets.
 | [x] | WorkspaceService.DeleteAIReview | detail/ai_panels.rs (Delete, and before a re-run) |
 | [x] | WorkspaceService.GetAIReview | detail/ai_panels.rs `load_ai_cache` |
 | [x] | WorkspaceService.GetAISummary | detail/ai_panels.rs `load_ai_cache` |
-| [x] | WorkspaceService.GetCodeTour | detail/ai_panels.rs `load_ai_cache` |
+| [-] | WorkspaceService.GetCodeTour | Removed: code tour dropped (2026-12-03) |
 | [x] | WorkspaceService.GetCurrentBranch | detail/view.rs |
 | [x] | WorkspaceService.GetDefaultDescriptionPrompt | views/settings.rs |
 | [x] | WorkspaceService.GetDefaultReviewPrompt | views/settings.rs |
 | [x] | WorkspaceService.GetDefaultTitlePrompt | views/settings.rs |
 | [x] | WorkspaceService.OpenTerminal | detail/header.rs, palette.rs → detail/actions.rs |
-| [x] | WorkspaceService.SetCodeTourCommentID | detail/ai_panels.rs |
+| [-] | WorkspaceService.SetCodeTourCommentID | Removed: code tour dropped (2026-12-03) |
 | [x] | WorkspaceService.StartAIReview | detail/ai_panels.rs (structured review, Shift+E) |
 | [x] | WorkspaceService.StartAISummary | detail/ai_panels.rs |
-| [x] | WorkspaceService.StartCodeTour | detail/ai_panels.rs |
+| [-] | WorkspaceService.StartCodeTour | Removed: code tour dropped (2026-12-03) |
 | [x] | WorkspaceService.StartGenerateDescription | detail/ai_panels.rs (Shift+D) |
 | [x] | WorkspaceService.StartGenerateTitle | detail/ai_panels.rs (Shift+H) |
 
@@ -115,7 +115,7 @@ Paths are relative to `native/src`, and core paths are in brackets.
 |---|---|---|
 | [x] | Cmd+K | palette.rs |
 | [x] | Cmd+1..5 | app.rs (Cmd+1–4; Cmd+5 had no route in React) |
-| [x] | 1..8 | views/my_prs.rs 1–2, views/settings.rs 1–3, detail/view.rs 1–8 (1–4 centre tabs, 5/6 rail, 7 tour, 8 activity) |
+| [x] | 1..8 | views/my_prs.rs 1–2, views/settings.rs 1–3, detail/view.rs 1–7 (1–4 centre tabs, 5/6 rail, 7 activity) |
 | [x] | Escape | views/table.rs, detail/view.rs, palette, overlays |
 | [x] | ? | views/shortcuts.rs |
 | [x] | ` | views/debug_panel.rs |
@@ -168,10 +168,10 @@ the detail tabs, the structured AI review and dropping AI events for another PR 
 - **Detail tabs.** The page has React's tab set, except that Checks and Commits live in the
   rail. The centre column's tabs, each filling the column, are Walkthrough (React's
   Description, with the AI summary, title and description panels),
-  AI review & tour (React's AI Review and Code Tour on one tab), Files and Conversation
+  AI review (React's AI Review), Files and Conversation
   (React's Comments, with Activity as a view in it). They run in the order the user asked
   for, Walkthrough, Files, Conversation, AI review, on keys 1-4. 5 and 6 focus Checks and
-  Commits in the rail, 7 opens the code tour and 8 Conversation's Activity. React's keys
+  Commits in the rail, and 7 opens Conversation's Activity. React's keys
   were 1 Description, 2 Checks, 3 Comments, 4 Files, 5 Commits, 6 AI Review.
 - **Structured AI review.** Codex returns JSON (`--output-schema`), shown on the AI review
   tab as summary, finding counts, cohorts and a findings list, and in the diff as inline
@@ -184,6 +184,9 @@ the detail tabs, the structured AI review and dropping AI events for another PR 
   and poller search, so the setting has an effect.
 - **General comment box** in Conversation posts a PR comment (`AddPRComment`), which React
   only used for the code tour.
+- **No code tour.** The user dropped it as unused on 2026-12-03: its panel, sidebar, step
+  snippets, key and Codex task are gone, with `UpdatePRComment`. The `code_tours` table
+  stays in the schema, since the database is shared with the Go app's migrations.
 
 ## Live verification (2026-12-03)
 
@@ -195,5 +198,5 @@ functions the PR page calls, with a throwaway database. The PR was restored afte
 - Generate description → `ApplyPRDescription`: GitHub showed the generated body.
 - Code tour → `tourToMarkdown` → `AddPRComment` → `SetCodeTourCommentID` →
   `UpdatePRComment` → `AppendCodeTourToDescription`: comment posted, then updated, its ID
-  stored, and the tour appended to the description.
+  stored, and the tour appended to the description. (The code tour was removed later.)
 - Release build read-only smoke test: My PRs and the PR page with 56 files loaded.

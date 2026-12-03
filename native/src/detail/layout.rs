@@ -1,5 +1,5 @@
-//! The detail page's layout: the header, then the centre column's tabs (Walkthrough, AI
-//! review & tour, Files, Conversation), each filling the column, with the rail on the right.
+//! The detail page's layout: the header, then the centre column's tabs (Walkthrough, Files,
+//! Conversation, AI review), each filling the column, with the rail on the right.
 
 use chrono::Utc;
 use gpui::{
@@ -246,7 +246,7 @@ impl PrDetail {
                 CentreTab::Ai => (
                     "centre-ai",
                     AppIcon::Sparkles.path(),
-                    "AI review & tour",
+                    "AI review",
                     None,
                     "4",
                 ),

@@ -2,7 +2,6 @@
 
 mod ai_reviews;
 mod ai_summaries;
-mod code_tours;
 mod excluded_repos;
 mod labels;
 mod metrics;
@@ -25,7 +24,6 @@ use crate::error::DbContext;
 
 pub use ai_reviews::AiReview;
 pub use ai_summaries::AiSummary;
-pub use code_tours::CodeTour;
 pub use metrics::MetricsSnapshot;
 pub use priorities::ReviewPriority;
 pub use repos::TrackedRepo;

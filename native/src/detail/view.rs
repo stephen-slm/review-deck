@@ -67,7 +67,6 @@ actions!(
         FocusFiles,
         FocusCommits,
         FocusAi,
-        FocusTour,
         FocusActivity
     ]
 );
@@ -92,8 +91,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("4", FocusAi, detail),
         KeyBinding::new("5", FocusChecks, detail),
         KeyBinding::new("6", FocusCommits, detail),
-        KeyBinding::new("7", FocusTour, detail),
-        KeyBinding::new("8", FocusActivity, detail),
+        KeyBinding::new("7", FocusActivity, detail),
         KeyBinding::new("shift-j", ScrollDown, detail),
         KeyBinding::new("shift-k", ScrollUp, detail),
         KeyBinding::new("j", SelectNext, detail),
@@ -125,7 +123,7 @@ pub enum Section {
     Conversation,
     Files,
     Commits,
-    /// The AI review tab: the review (counts, cohorts, findings) and the code tour.
+    /// The AI review tab: the review's counts, cohorts and findings.
     Ai,
 }
 
@@ -146,7 +144,7 @@ impl Section {
 }
 
 /// The centre column's tab, under the header: React's Description (with its AI panels),
-/// AI Review with Code Tour, Files and Comments with Activity. Checks and Commits live in
+/// AI Review, Files and Comments with Activity. Checks and Commits live in
 /// the rail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CentreTab {
@@ -362,7 +360,7 @@ pub struct PrDetail {
     pub(super) reviewer_picker: Entity<ReviewerPicker>,
     pub(super) label_picker: Entity<LabelPicker>,
     pub(super) refresh_activity: Entity<ActivityIndicator>,
-    /// The summary, title, description, review, findings and code tour.
+    /// The summary, title, description, review and findings.
     pub(super) ai: super::ai_panels::AiUi,
     generations: HashMap<Load, u64>,
     _poll: Task<()>,
@@ -1082,7 +1080,6 @@ impl PrDetail {
         if self.shown_files.as_ref() == Some(&active) {
             return;
         }
-        self.reset_step_snippets();
         self.tree.update(cx, |tree, cx| {
             tree.set_files(active.iter().map(TreeFile::from_pr_file).collect(), cx)
         });
@@ -1238,7 +1235,6 @@ impl PrDetail {
         }
         self.section = section;
         self.overlay = None;
-        self.ai.tour_focus = false;
         match section {
             Section::Description | Section::Ai => {
                 (self.centre, self.ai.view) = if section == Section::Ai {
@@ -1565,7 +1561,6 @@ impl PrDetail {
             .on_action(cx.listener(|this, _: &FocusAi, window, cx| {
                 this.focus_section(Section::Ai, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &FocusTour, window, cx| this.focus_tour(window, cx)))
             .on_action(cx.listener(|this, _: &FocusActivity, window, cx| {
                 this.focus_section(Section::Conversation, window, cx);
                 this.set_conversation_view(ConversationView::Activity, cx);

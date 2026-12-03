@@ -22,7 +22,6 @@ pub mod rail;
 mod review_tests;
 pub mod search;
 pub mod threads;
-pub mod tour_snippet;
 pub mod view;
 pub mod viewed;
 mod walkthrough;

@@ -12,7 +12,6 @@ pub mod process;
 mod review;
 mod summary;
 mod title;
-mod tour;
 mod workspace;
 
 use std::path::PathBuf;
@@ -30,7 +29,6 @@ use process::{CtxErr, RunError, TaskCtx, TaskSlot};
 
 pub use review::{AiReview, Cohort, Finding, Severity, StructuredReview};
 pub use title::ticket_prefix;
-pub use tour::merge_code_tour_into_body;
 
 /// Codex model, pinned so user-level Codex configuration cannot change it.
 pub const CODEX_MODEL: &str = "gpt-5.6-sol";
@@ -81,17 +79,7 @@ pub struct AiSummaryResult {
     pub created_at: String,
 }
 
-/// A cached code tour. `duration` is in seconds.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub struct CodeTourResult {
-    pub tour: String,
-    pub cost: f64,
-    pub duration: f64,
-    pub comment_node_id: String,
-    pub created_at: String,
-}
-
-/// Progress of an AI task: Go's `{ai,description,title,tour,summary}:{started,result,error}`
+/// Progress of an AI task: Go's `{ai,description,title,summary}:{started,result,error}`
 /// events with the same payloads. Result durations are milliseconds, as Go emits them.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AiEvent {
@@ -127,19 +115,6 @@ pub enum AiEvent {
     TitleError {
         error: String,
     },
-    TourStarted {
-        pr_number: i64,
-    },
-    TourResult {
-        tour: String,
-        cost: f64,
-        duration_ms: i64,
-        comment_node_id: String,
-        created_at: String,
-    },
-    TourError {
-        error: String,
-    },
     SummaryStarted {
         pr_number: i64,
     },
@@ -167,9 +142,6 @@ impl AiEvent {
             AiEvent::TitleStarted { .. } => "title:started",
             AiEvent::TitleResult { .. } => "title:result",
             AiEvent::TitleError { .. } => "title:error",
-            AiEvent::TourStarted { .. } => "tour:started",
-            AiEvent::TourResult { .. } => "tour:result",
-            AiEvent::TourError { .. } => "tour:error",
             AiEvent::SummaryStarted { .. } => "summary:started",
             AiEvent::SummaryResult { .. } => "summary:result",
             AiEvent::SummaryError { .. } => "summary:error",
@@ -183,7 +155,6 @@ pub struct WorkspaceService {
     review: TaskSlot,
     description: TaskSlot,
     title: TaskSlot,
-    tour: TaskSlot,
     summary: TaskSlot,
 }
 
@@ -194,7 +165,6 @@ impl WorkspaceService {
             review: TaskSlot::default(),
             description: TaskSlot::default(),
             title: TaskSlot::default(),
-            tour: TaskSlot::default(),
             summary: TaskSlot::default(),
         }
     }
@@ -495,64 +465,6 @@ pub(crate) fn go_quote(s: &str) -> String {
     out
 }
 
-/// The first valid JSON object in `text`: the whole text, a fenced block, or the
-/// outermost `{...}`. Empty when none is found.
-pub(crate) fn extract_json(text: &str) -> String {
-    let text = text.trim();
-    let valid = |s: &str| serde_json::from_str::<serde_json::Value>(s).is_ok();
-    if valid(text) {
-        return text.to_string();
-    }
-
-    if let Some(start) = text.find("```") {
-        let mut inner = &text[start + 3..];
-        if let Some(nl) = inner.find('\n') {
-            inner = &inner[nl + 1..];
-        }
-        if let Some(end) = inner.rfind("```") {
-            let inner = inner[..end].trim();
-            if valid(inner) {
-                return inner.to_string();
-            }
-        }
-    }
-
-    if let Some(start) = text.find('{') {
-        let bytes = text.as_bytes();
-        let (mut depth, mut in_string, mut escaped) = (0i32, false, false);
-        for (i, &ch) in bytes.iter().enumerate().skip(start) {
-            if escaped {
-                escaped = false;
-                continue;
-            }
-            if ch == b'\\' && in_string {
-                escaped = true;
-                continue;
-            }
-            if ch == b'"' {
-                in_string = !in_string;
-                continue;
-            }
-            if in_string {
-                continue;
-            }
-            if ch == b'{' {
-                depth += 1;
-            } else if ch == b'}' {
-                depth -= 1;
-                if depth == 0 {
-                    let candidate = &text[start..=i];
-                    if valid(candidate) {
-                        return candidate.to_string();
-                    }
-                    break;
-                }
-            }
-        }
-    }
-    String::new()
-}
-
 /// Go's `t.Format(time.RFC3339)` for a UTC time.
 fn rfc3339(t: &DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Secs, true)
@@ -621,7 +533,6 @@ mod tests {
                 false,
             ),
             ("title", title::title_request("p".into()), false),
-            ("tour", tour::tour_request(), false),
             ("summary", summary::summary_request(), false),
         ];
         for (kind, req, structured) in requests {
@@ -646,21 +557,6 @@ mod tests {
                 summary::DEFAULT_SUMMARY_PROMPT
             )
         );
-    }
-
-    #[test]
-    fn extract_json_cases() {
-        assert_eq!(extract_json(r#" {"a":1} "#), r#"{"a":1}"#);
-        assert_eq!(
-            extract_json("Here:\n```json\n{\"a\": [1]}\n```\nDone"),
-            "{\"a\": [1]}"
-        );
-        assert_eq!(
-            extract_json(r#"Sure! {"a":"}{\"x"} trailing"#),
-            r#"{"a":"}{\"x"}"#
-        );
-        assert_eq!(extract_json("no json"), "");
-        assert_eq!(extract_json("{ broken"), "");
     }
 
     #[test]
@@ -711,11 +607,11 @@ mod tests {
     fn event_names() {
         assert_eq!(AiEvent::ReviewStarted { pr_number: 1 }.name(), "ai:started");
         assert_eq!(
-            AiEvent::TourError {
+            AiEvent::TitleError {
                 error: String::new()
             }
             .name(),
-            "tour:error"
+            "title:error"
         );
         assert_eq!(
             AiEvent::SummaryResult {

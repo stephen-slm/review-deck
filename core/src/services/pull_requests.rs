@@ -557,19 +557,6 @@ impl<'a> PullRequestService<'a> {
             .wrap_err("add PR comment")
     }
 
-    pub fn update_pr_comment(&self, comment_id: &str, body: &str) -> Result<()> {
-        let client = self.client()?;
-        if comment_id.is_empty() {
-            return Err(Error::Other("comment ID is required".into()));
-        }
-        if body.is_empty() {
-            return Err(Error::Other("comment body is required".into()));
-        }
-        client
-            .update_comment(comment_id, body)
-            .wrap_err("update PR comment")
-    }
-
     /// Reply to a review thread; returns the comment ID.
     pub fn reply_to_thread(&self, thread_id: &str, body: &str) -> Result<String> {
         let client = self.client()?;
@@ -980,10 +967,6 @@ mod tests {
         assert_eq!(
             prs.add_pr_comment("PR", "").unwrap_err().to_string(),
             "comment body is required"
-        );
-        assert_eq!(
-            prs.update_pr_comment("", "x").unwrap_err().to_string(),
-            "comment ID is required"
         );
         assert_eq!(
             prs.reply_to_thread("T", "").unwrap_err().to_string(),

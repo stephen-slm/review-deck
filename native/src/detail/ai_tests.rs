@@ -5,16 +5,14 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use gpui::{Entity, Focusable, Modifiers, TestAppContext, VisualTestContext};
-use review_deck_core::ai::{
-    AiEvent, AiReviewResult, AiSummaryResult, CodeTourResult, ToolAvailability,
-};
+use review_deck_core::ai::{AiEvent, AiReviewResult, AiSummaryResult, ToolAvailability};
 
 use super::ai_panels::{AiBackend, AiCallback, AiKind, AiMessage, StartRequest, WalkthroughView};
 use super::detail_tests::{Harness, NODE, harness, open_detail, toasts};
 use super::diff_model::Side;
 use super::diff_pane::BlockAnchor;
 use super::findings::{dismiss_key, review_digest};
-use super::threads::{BlockKey, ReplyOrigin};
+use super::threads::BlockKey;
 use super::view::{PrDetail, Section};
 use crate::app::Root;
 use crate::ui::toast::ToastKind;
@@ -22,7 +20,6 @@ use crate::ui::toast::ToastKind;
 #[derive(Default)]
 struct FakeAi {
     review: Mutex<Option<String>>,
-    tour: Mutex<Option<String>>,
     calls: Mutex<Vec<String>>,
     callbacks: Mutex<HashMap<AiKind, AiCallback>>,
 }
@@ -32,11 +29,6 @@ impl FakeAi {
         let fake = Self::default();
         *fake.review.lock().unwrap() = Some(text.to_owned());
         Arc::new(fake)
-    }
-
-    fn with_tour(self: Arc<Self>, tour: &str) -> Arc<Self> {
-        *self.tour.lock().unwrap() = Some(tour.to_owned());
-        self
     }
 
     fn calls(&self) -> Vec<String> {
@@ -64,19 +56,6 @@ impl AiBackend for FakeAi {
     }
     fn cached_summary(&self, _: &str) -> Option<AiSummaryResult> {
         None
-    }
-    fn cached_tour(&self, _: &str) -> Option<CodeTourResult> {
-        self.tour
-            .lock()
-            .unwrap()
-            .clone()
-            .map(|tour| CodeTourResult {
-                tour,
-                cost: 0.,
-                duration: 30.,
-                comment_node_id: String::new(),
-                created_at: "2026-12-01T10:00:00Z".into(),
-            })
     }
     fn delete_review(&self, node: &str) -> Result<(), String> {
         self.calls
@@ -108,12 +87,6 @@ impl AiBackend for FakeAi {
             .lock()
             .unwrap()
             .push(format!("apply_description {o}/{r}#{n} {body}"));
-        Ok(())
-    }
-    fn append_tour(&self, _: &str, _: &str, _: i64, _: &str) -> Result<(), String> {
-        Ok(())
-    }
-    fn set_tour_comment_id(&self, _: &str, _: &str) -> Result<(), String> {
         Ok(())
     }
 }
@@ -433,7 +406,6 @@ fn legacy_markdown_review_renders_as_markdown(cx: &mut TestAppContext) {
         WalkthroughView::Ai
     );
     assert!(rendered(cx, "ai-review-markdown"));
-    assert!(rendered(cx, "ai-tour-idle"));
 }
 
 #[gpui::test]
@@ -518,75 +490,6 @@ fn stale_and_foreign_events_are_dropped(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|_, cx| view.read(cx).visible_findings().len()), 2);
 }
 
-/// A tour of `steps` steps over `src/a.rs` lines `start..=end`.
-fn tour_json(steps: usize, start: u32, end: u32) -> String {
-    let steps: Vec<_> = (0..steps)
-        .map(|i| {
-            serde_json::json!({
-                "title": format!("Step {i}"),
-                "description": "Look here.",
-                "file": "src/a.rs",
-                "startLine": start,
-                "endLine": end,
-            })
-        })
-        .collect();
-    serde_json::json!({"title": "Tour", "summary": "Overview.", "steps": steps}).to_string()
-}
-
-#[gpui::test]
-fn expanding_a_step_in_a_shrunken_file_does_not_panic(cx: &mut TestAppContext) {
-    let harness = harness();
-    // The head now has 3 lines, fewer than the patch's `+11,3`.
-    harness.fake.on_get(
-        "/contents/",
-        review_deck_core::github::fake::json_response("x\ny\nz\n"),
-    );
-    let fake = FakeAi::with_review(STRUCTURED).with_tour(&tour_json(1, 11, 13));
-    let (_, view, cx) = open(&harness, fake, cx);
-    cx.simulate_keystrokes("4");
-    cx.run_until_parked();
-    assert!(rendered(cx, "tour-step-snippet-0"));
-    for how in [
-        super::tour_snippet::StepExpand::Up,
-        super::tour_snippet::StepExpand::Down,
-        super::tour_snippet::StepExpand::All,
-        super::tour_snippet::StepExpand::Trailing,
-    ] {
-        cx.update(|_, cx| view.update(cx, |view, cx| view.expand_step(0, how, cx)));
-        cx.run_until_parked();
-    }
-    assert!(cx.update(|_, cx| view.read(cx).ai().step_content.contains_key("src/a.rs")));
-    // Reloaded files drop the content, so it is fetched again for the new head.
-    cx.update(|_, cx| view.update(cx, |view, _| view.reset_step_snippets()));
-    assert!(cx.update(|_, cx| view.read(cx).ai().step_content.is_empty()));
-}
-
-#[gpui::test]
-fn sidebar_step_scrolls_its_own_row_to_the_top(cx: &mut TestAppContext) {
-    let harness = harness();
-    let fake = FakeAi::with_review(STRUCTURED).with_tour(&tour_json(8, 11, 13));
-    let (_, view, cx) = open(&harness, fake, cx);
-    cx.simulate_keystrokes("4");
-    cx.run_until_parked();
-
-    for (step, selector) in [(0, "tour-step-0"), (3, "tour-step-3")] {
-        let row = cx.update(|_, cx| view.read(cx).tour_step_row(step));
-        let item = cx.update(|_, cx| view.read(cx).walkthrough_scroll.bounds_for_item(row));
-        assert_eq!(item, cx.debug_bounds(selector), "row {row} is step {step}");
-    }
-    click(cx, "tour-sidebar-step-3");
-    cx.run_until_parked();
-    let viewport = cx.update(|_, cx| view.read(cx).walkthrough_scroll.bounds());
-    let step = cx.debug_bounds("tour-step-3").unwrap();
-    assert!(
-        (step.top() - viewport.top()).abs() < gpui::px(1.),
-        "step 3 at {:?}, viewport at {:?}",
-        step.top(),
-        viewport.top()
-    );
-}
-
 #[gpui::test]
 fn ai_keys_do_nothing_while_the_walkthrough_is_folded(cx: &mut TestAppContext) {
     let harness = harness();
@@ -637,7 +540,7 @@ fn removing_a_findings_draft_lets_it_be_added_again(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn enter_on_the_ai_tab_starts_the_tour_once_the_review_is_done(cx: &mut TestAppContext) {
+fn enter_on_the_ai_tab_reruns_a_finished_review(cx: &mut TestAppContext) {
     let harness = harness();
     let fake = FakeAi::with_review(STRUCTURED);
     let (_, view, cx) = open(&harness, fake.clone(), cx);
@@ -645,101 +548,15 @@ fn enter_on_the_ai_tab_starts_the_tour_once_the_review_is_done(cx: &mut TestAppC
     cx.run_until_parked();
     assert_eq!(
         cx.update(|_, cx| view.read(cx).ai_enter_target()),
-        Some(AiKind::Tour)
-    );
-    assert!(rendered(cx, "ai-enter-tour"));
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    assert_eq!(fake.calls(), ["start Tour acme/app#7 PR_1 feat-x"]);
-    assert!(cx.update(|_, cx| view.read(cx).ai().tour.running));
-}
-
-#[gpui::test]
-fn a_diff_comment_after_a_tour_comment_opens_in_the_diff(cx: &mut TestAppContext) {
-    let harness = harness();
-    let fake = FakeAi::with_review(STRUCTURED).with_tour(&tour_json(1, 11, 13));
-    let (_, view, cx) = open(&harness, fake, cx);
-    cx.simulate_keystrokes("4");
-    cx.run_until_parked();
-    let in_diff = |view: &Entity<PrDetail>, cx: &mut VisualTestContext| {
-        cx.update(|_, cx| view.read(cx).block_layout())
-            .iter()
-            .any(|(key, _)| *key == BlockKey::Composer)
-    };
-
-    click(cx, "tour-step-comment-0-12");
-    assert!(cx.update(|_, cx| view.read(cx).composer_in_tour()));
-    assert!(!in_diff(&view, cx), "the tour shows the form, not the diff");
-
-    // Cancelled, then opened from the diff on the same line: it is the diff's.
-    cx.update(|window, cx| view.update(cx, |view, cx| view.close_composer(window, cx)));
-    assert!(cx.update(|_, cx| view.read(cx).ai().tour_composer.is_none()));
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.open_composer("src/a.rs".into(), Side::New, 12, 12, window, cx)
-        })
-    });
-    cx.run_until_parked();
-    assert!(!cx.update(|_, cx| view.read(cx).composer_in_tour()));
-    assert!(in_diff(&view, cx));
-
-    // Opened from the tour while the diff's form is open: it moves to the tour.
-    click(cx, "tour-step-comment-0-12");
-    assert!(cx.update(|_, cx| view.read(cx).composer_in_tour()));
-    assert!(!in_diff(&view, cx));
-}
-
-#[gpui::test]
-fn a_reply_opened_in_the_tour_stays_in_the_tour(cx: &mut TestAppContext) {
-    let harness = harness();
-    super::review_tests::with_threads(&harness);
-    let fake = FakeAi::with_review(STRUCTURED).with_tour(&tour_json(1, 11, 13));
-    let (_, view, cx) = open(&harness, fake, cx);
-    cx.simulate_keystrokes("4");
-    cx.run_until_parked();
-    // The snippet draws T1 (head line 12) from the page's own render.
-    assert!(rendered(cx, "tour-step-snippet-0"));
-    assert!(rendered(cx, "inline-thread-T1"));
-
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.toggle_reply("T1", ReplyOrigin::Tour, window, cx)
-        })
-    });
-    cx.run_until_parked();
-    assert_eq!(
-        cx.update(|_, cx| view.read(cx).reply_target()),
-        Some(("T1".into(), ReplyOrigin::Tour)),
-        "open under the tour only: the diff's T1 keeps its box closed"
-    );
-}
-
-#[gpui::test]
-fn key_7_opens_the_code_tour_and_enter_starts_it(cx: &mut TestAppContext) {
-    let harness = harness();
-    // No review yet: on key 6 Enter would start the review; on key 7 it is the tour.
-    let fake = Arc::new(FakeAi::default());
-    let (_, view, cx) = open(&harness, fake.clone(), cx);
-    cx.simulate_keystrokes("7");
-    cx.run_until_parked();
-    cx.update(|_, cx| {
-        let v = view.read(cx);
-        assert_eq!(v.section(), Section::Ai);
-        assert_eq!(v.walkthrough_view(), WalkthroughView::Ai);
-        assert!(v.ai().tour_focus);
-        assert_eq!(v.ai_enter_target(), Some(AiKind::Tour));
-    });
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    assert_eq!(fake.calls(), ["start Tour acme/app#7 PR_1 feat-x"]);
-
-    // Key 6 is the review again.
-    cx.simulate_keystrokes("4");
-    assert!(!cx.update(|_, cx| view.read(cx).ai().tour_focus));
-    assert_eq!(
-        cx.update(|_, cx| view.read(cx).ai_enter_target()),
         Some(AiKind::Review)
     );
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        fake.calls(),
+        ["delete_review PR_1", "start Review acme/app#7 PR_1 feat-x"]
+    );
+    assert_eq!(cx.update(|_, cx| view.read(cx).ai_enter_target()), None);
 }
 
 fn no_overlap(cx: &mut VisualTestContext, selectors: &[&'static str]) {
@@ -850,8 +667,7 @@ fn the_centre_tabs_fill_the_column_and_follow_the_number_keys(cx: &mut TestAppCo
         ("2", CentreTab::Files, Section::Files),
         ("4", CentreTab::Ai, Section::Ai),
         ("3", CentreTab::Conversation, Section::Conversation),
-        ("7", CentreTab::Ai, Section::Ai),
-        ("8", CentreTab::Conversation, Section::Conversation),
+        ("7", CentreTab::Conversation, Section::Conversation),
         ("1", CentreTab::Walkthrough, Section::Description),
     ] {
         cx.simulate_keystrokes(key);

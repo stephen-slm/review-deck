@@ -22,14 +22,13 @@ const REQUEST_REVIEWS: &str =
 const ADD_REVIEW_THREAD: &str = "mutation($input:AddPullRequestReviewThreadInput!){addPullRequestReviewThread(input: $input){thread{id}}}";
 const ADD_COMMENT: &str =
     "mutation($input:AddCommentInput!){addComment(input: $input){commentEdge{node{id}}}}";
-const UPDATE_COMMENT: &str = "mutation($input:UpdateIssueCommentInput!){updateIssueComment(input: $input){issueComment{id}}}";
 const REPLY_TO_THREAD: &str = "mutation($input:AddPullRequestReviewThreadReplyInput!){addPullRequestReviewThreadReply(input: $input){comment{id}}}";
 const CLOSE_PR: &str =
     "mutation($input:ClosePullRequestInput!){closePullRequest(input: $input){pullRequest{id}}}";
 const MARK_READY: &str = "mutation($input:MarkPullRequestReadyForReviewInput!){markPullRequestReadyForReview(input: $input){pullRequest{id}}}";
 
 #[cfg(test)]
-pub(super) const DOCUMENTS: [&str; 13] = [
+pub(super) const DOCUMENTS: [&str; 12] = [
     MERGE_PR,
     ENQUEUE_PR,
     RESOLVE_THREAD,
@@ -40,7 +39,6 @@ pub(super) const DOCUMENTS: [&str; 13] = [
     REQUEST_REVIEWS,
     ADD_REVIEW_THREAD,
     ADD_COMMENT,
-    UPDATE_COMMENT,
     REPLY_TO_THREAD,
     MARK_READY,
 ];
@@ -271,13 +269,6 @@ impl Client {
         Ok(data.add_comment.comment_edge.node.id)
     }
 
-    /// Edit the body of an issue/PR comment.
-    pub fn update_comment(&self, comment_id: &str, body: &str) -> Result<()> {
-        self.mutate::<Ignored>(UPDATE_COMMENT, json!({ "id": comment_id, "body": body }))
-            .wrap_err("update comment")
-            .map(drop)
-    }
-
     /// Reply to a review thread; returns the new comment's ID.
     pub fn reply_to_thread(&self, thread_id: &str, body: &str) -> Result<String> {
         let input = json!({ "pullRequestReviewThreadId": thread_id, "body": body });
@@ -422,11 +413,6 @@ mod tests {
                 "requestReviews",
                 Box::new(move |c| c.request_reviews("PR_1", &ids(&["U1"]), &[])),
                 json!({"pullRequestId": "PR_1", "userIds": ["U1"], "teamIds": []}),
-            ),
-            (
-                "updateIssueComment",
-                Box::new(|c| c.update_comment("IC_1", "hi")),
-                json!({"id": "IC_1", "body": "hi"}),
             ),
             (
                 "markPullRequestReadyForReview",

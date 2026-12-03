@@ -62,8 +62,6 @@ Uses the [Codex CLI](https://developers.openai.com/codex/cli/) and the
 - **Title** (`H`) and **description** (`D`): generate, then Regenerate,
   Discard or Apply to GitHub. Titles keep the ticket prefix from the branch
   name.
-- **Code tour**: a guided walk through the change. You can post it to the PR
-  or append it to the description.
 - Prompts, model limits and timeouts are configurable in Settings.
 
 ### Everything else
@@ -91,7 +89,7 @@ Press `?` on any page for its shortcuts.
 | `Shift+J`/`K` | Scroll |
 | `Enter`/`l` | Open |
 | `1`–`4` | PR page: Walkthrough, Files, Conversation, AI review |
-| `5`/`6`, `7`/`8` | PR page: Checks, Commits; code tour, Activity |
+| `5`/`6`, `7` | PR page: Checks, Commits; Activity |
 | `h`/`l` | Switch tab or section |
 | `n`/`N` | Next / previous page |
 | `/` | Search |
@@ -137,7 +135,7 @@ review-deck/
 │       ├── services/  # auth, settings, repos, pull requests, flags, poller,
 │       │              # filters, pagination, clipboard and table logic
 │       ├── ai/        # codex and gh tasks: review, summary, title,
-│       │              # description, code tour
+│       │              # description
 │       └── gitutil.rs # remotes, checkout, terminal
 ├── native/    # review-deck-native, binary `review-deck`
 │   ├── assets/        # fonts, icons, file icons

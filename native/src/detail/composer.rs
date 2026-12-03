@@ -93,8 +93,6 @@ impl PrDetail {
             return;
         }
         let was_open = self.review.composer.is_some();
-        // Opened from the diff; `toggle_tour_comment` marks it as the tour's afterwards.
-        self.ai.tour_composer = None;
         self.review.composer = Some(ComposerTarget {
             path,
             side,
@@ -113,7 +111,6 @@ impl PrDetail {
     }
 
     pub fn close_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ai.tour_composer = None;
         if self.review.composer.take().is_none() {
             return;
         }
