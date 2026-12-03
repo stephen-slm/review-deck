@@ -1,0 +1,545 @@
+[
+  {
+    "name": "get_viewer",
+    "query": "{viewer{login,name,avatarUrl}}",
+    "variables": null
+  },
+  {
+    "name": "repo_exists",
+    "query": "query($name:String!$owner:String!){repository(owner: $owner, name: $name){name}}",
+    "variables": {
+      "name": "r",
+      "owner": "o"
+    }
+  },
+  {
+    "name": "search_org_members",
+    "query": "query($query:String!){search(query: $query, type: USER, first: 10){nodes{... on User{login,name,avatarUrl,id}}}}",
+    "variables": {
+      "query": "ste org:org type:user"
+    }
+  },
+  {
+    "name": "list_org_members",
+    "query": "query($cursor:String$org:String!){organization(login: $org){membersWithRole(first: 100, after: $cursor){nodes{login,name,avatarUrl,id},pageInfo{hasNextPage,endCursor}}}}",
+    "variables": {
+      "cursor": null,
+      "org": "org"
+    }
+  },
+  {
+    "name": "get_viewer_teams",
+    "query": "{viewer{login,name,avatarUrl}}",
+    "variables": null
+  },
+  {
+    "name": "get_viewer_teams",
+    "query": "query($cursor:String$login:String!$org:String!){organization(login: $org){teams(first: 100, userLogins: [$login], after: $cursor){nodes{slug,name},pageInfo{hasNextPage,endCursor}}}}",
+    "variables": {
+      "cursor": null,
+      "login": "me",
+      "org": "org"
+    }
+  },
+  {
+    "name": "get_rate_limit",
+    "query": "{rateLimit{limit,remaining,cost,resetAt}}",
+    "variables": null
+  },
+  {
+    "name": "fetch_repo_prs",
+    "query": "query($cursor:String$first:Int!$name:String!$owner:String!$states:[PullRequestState!]!){repository(owner: $owner, name: $name){pullRequests(states: $states, first: $first, after: $cursor, orderBy: {field: UPDATED_AT, direction: DESC}){totalCount,pageInfo{hasNextPage,endCursor},nodes{id,number,title,url,state,isDraft,additions,deletions,changedFiles,headRefName,baseRefName,createdAt,updatedAt,author{login},repository{name,owner{login}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 50,
+      "name": "r",
+      "owner": "o",
+      "states": [
+        "OPEN",
+        "MERGED"
+      ]
+    }
+  },
+  {
+    "name": "get_pr_check_runs",
+    "query": "query($id:ID!){node(id: $id){... on PullRequest{commits(last: 1){nodes{commit{checkSuites(first: 20){nodes{checkRuns(first: 50){nodes{name,status,conclusion,detailsUrl}}}}}}}}}}",
+    "variables": {
+      "id": "PR_1"
+    }
+  },
+  {
+    "name": "get_single_pr",
+    "query": "query($name:String!$number:Int!$owner:String!){repository(owner: $owner, name: $name){pullRequest(number: $number){id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}",
+    "variables": {
+      "name": "r",
+      "number": 3,
+      "owner": "o"
+    }
+  },
+  {
+    "name": "get_single_pr_by_node_id",
+    "query": "query($id:ID!){node(id: $id){... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}",
+    "variables": {
+      "id": "PR_1"
+    }
+  },
+  {
+    "name": "get_pr_comments",
+    "query": "query($id:ID!){node(id: $id){... on PullRequest{comments(first: 100){nodes{id,url,author{login,avatarUrl(size: 32)},body,createdAt}},reviewThreads(first: 100){nodes{id,isResolved,path,line,comments(first: 50){nodes{id,url,author{login,avatarUrl(size: 32)},body,path,originalLine,diffHunk,createdAt}}}}}}}",
+    "variables": {
+      "id": "PR_1"
+    }
+  },
+  {
+    "name": "get_pr_commits",
+    "query": "query($id:ID!){node(id: $id){... on PullRequest{commits(first: 250){nodes{commit{oid,messageHeadline,message,additions,deletions,author{name,user{login,avatarUrl(size: 32)}},committedDate}}}}}}",
+    "variables": {
+      "id": "PR_1"
+    }
+  },
+  {
+    "name": "get_repo_labels",
+    "query": "query($cursor:String$owner:String!$repo:String!){repository(owner: $owner, name: $repo){labels(first: 100, after: $cursor, orderBy: {field: NAME, direction: ASC}){nodes{id,name,color},pageInfo{hasNextPage,endCursor}}}}",
+    "variables": {
+      "cursor": null,
+      "owner": "o",
+      "repo": "r"
+    }
+  },
+  {
+    "name": "get_my_open_prs",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 10,
+      "query": "is:pr author:me is:open sort:updated-desc -author:app/dependabot -author:dependabot[bot] -author:app/renovate -author:renovate[bot] -author:app/github-actions -author:github-actions[bot] -author:app/snyk-bot -author:snyk-bot -repo:x/y -repo:z/w"
+    }
+  },
+  {
+    "name": "get_my_recent_merged_prs",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 10,
+      "query": "is:pr author:me is:merged merged:\u003e=2026-11-01 sort:updated-desc -repo:x/y -repo:z/w"
+    }
+  },
+  {
+    "name": "get_review_requests_for_user",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 10,
+      "query": "is:pr review-requested:me is:open sort:updated-desc updated:\u003e=2026-11-01 -author:app/dependabot -author:dependabot[bot] -author:app/renovate -author:renovate[bot] -author:app/github-actions -author:github-actions[bot] -author:app/snyk-bot -author:snyk-bot"
+    }
+  },
+  {
+    "name": "get_review_requests_for_user_no_since",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 10,
+      "query": "is:pr review-requested:me is:open sort:updated-desc -repo:x/y -repo:z/w"
+    }
+  },
+  {
+    "name": "get_team_review_requests",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 10,
+      "query": "is:pr team-review-requested:org/team is:open org:org sort:updated-desc updated:\u003e=2026-11-01 -repo:x/y -repo:z/w"
+    }
+  },
+  {
+    "name": "get_reviewed_by_user",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 10,
+      "query": "is:pr reviewed-by:me is:open sort:updated-desc updated:\u003e=2026-11-01"
+    }
+  },
+  {
+    "name": "get_my_open_prs_page",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": "cur",
+      "first": 5,
+      "query": "is:pr author:me is:open sort:updated-desc -author:app/dependabot -author:dependabot[bot] -author:app/renovate -author:renovate[bot] -author:app/github-actions -author:github-actions[bot] -author:app/snyk-bot -author:snyk-bot -repo:x/y -repo:z/w"
+    }
+  },
+  {
+    "name": "get_my_recent_merged_prs_page",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 10,
+      "query": "is:pr author:me is:merged merged:\u003e=2026-11-01 sort:updated-desc -repo:x/y -repo:z/w"
+    }
+  },
+  {
+    "name": "get_review_requests_page",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 10,
+      "query": "is:pr review-requested:me is:open sort:updated-desc updated:\u003e=2026-11-01"
+    }
+  },
+  {
+    "name": "get_team_review_requests_page",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": "c",
+      "first": 3,
+      "query": "is:pr team-review-requested:org/team is:open org:org sort:updated-desc -author:app/dependabot -author:dependabot[bot] -author:app/renovate -author:renovate[bot] -author:app/github-actions -author:github-actions[bot] -author:app/snyk-bot -author:snyk-bot"
+    }
+  },
+  {
+    "name": "get_reviewed_by_user_page",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 10,
+      "query": "is:pr reviewed-by:me is:open sort:updated-desc updated:\u003e=2026-11-01 -repo:x/y -repo:z/w"
+    }
+  },
+  {
+    "name": "get_my_recent_merged_prs_for_repo",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 10,
+      "query": "is:pr author:me is:merged merged:\u003e=2026-11-01 repo:o/r -author:app/dependabot -author:dependabot[bot] -author:app/renovate -author:renovate[bot] -author:app/github-actions -author:github-actions[bot] -author:app/snyk-bot -author:snyk-bot"
+    }
+  },
+  {
+    "name": "get_review_requests_for_repo",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 10,
+      "query": "is:pr review-requested:me is:open repo:o/r updated:\u003e=2026-11-01"
+    }
+  },
+  {
+    "name": "get_reviewed_by_user_for_repo",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 10,
+      "query": "is:pr reviewed-by:me is:open repo:o/r"
+    }
+  },
+  {
+    "name": "get_my_recent_merged_prs_for_repo_page",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 4,
+      "query": "is:pr author:me is:merged merged:\u003e=2026-11-01 repo:o/r"
+    }
+  },
+  {
+    "name": "get_review_requests_for_repo_page",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 4,
+      "query": "is:pr review-requested:me is:open repo:o/r -author:app/dependabot -author:dependabot[bot] -author:app/renovate -author:renovate[bot] -author:app/github-actions -author:github-actions[bot] -author:app/snyk-bot -author:snyk-bot"
+    }
+  },
+  {
+    "name": "get_reviewed_by_user_for_repo_page",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 4,
+      "query": "is:pr reviewed-by:me is:open repo:o/r updated:\u003e=2026-11-01"
+    }
+  },
+  {
+    "name": "get_my_open_prs_multi_repo_page",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 10,
+      "query": "is:pr author:me is:open sort:updated-desc repo:a/b repo:c/d -author:app/dependabot -author:dependabot[bot] -author:app/renovate -author:renovate[bot] -author:app/github-actions -author:github-actions[bot] -author:app/snyk-bot -author:snyk-bot"
+    }
+  },
+  {
+    "name": "get_my_open_prs_multi_repo_page_unscoped",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 10,
+      "query": "is:pr author:me is:open sort:updated-desc"
+    }
+  },
+  {
+    "name": "get_my_recent_merged_prs_multi_repo_page",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 10,
+      "query": "is:pr author:me is:merged merged:\u003e=2026-11-01 sort:updated-desc repo:a/b repo:c/d"
+    }
+  },
+  {
+    "name": "get_review_requests_multi_repo_page",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 10,
+      "query": "is:pr review-requested:me is:open sort:updated-desc repo:a/b repo:c/d updated:\u003e=2026-11-01"
+    }
+  },
+  {
+    "name": "get_review_requests_multi_repo_page_direct",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 10,
+      "query": "is:pr user-review-requested:@me is:open sort:updated-desc repo:a/b repo:c/d -author:app/dependabot -author:dependabot[bot] -author:app/renovate -author:renovate[bot] -author:app/github-actions -author:github-actions[bot] -author:app/snyk-bot -author:snyk-bot"
+    }
+  },
+  {
+    "name": "get_reviewed_by_user_multi_repo_page",
+    "query": "query($cursor:String$first:Int!$query:String!){search(query: $query, type: ISSUE, first: $first, after: $cursor){issueCount,pageInfo{hasNextPage,endCursor},nodes{... on PullRequest{id,number,title,url,state,body,isDraft,isInMergeQueue,mergeable,reviewDecision,additions,deletions,changedFiles,headRefName,headRefOid,baseRefName,createdAt,updatedAt,mergedAt,closedAt,author{login,avatarUrl(size: 64)},mergedBy{login},repository{name,owner{login}},commits(last: 1){totalCount,nodes{commit{statusCheckRollup{state}}}},assignees(first: 10){nodes{login,avatarUrl(size: 32)}},labels(first: 20){nodes{id,name,color}},reviewRequests(first: 20){nodes{requestedReviewer{... on User{login},... on Team{name,slug}}}},reviews(first: 10){nodes{id,author{login,avatarUrl(size: 32)},state,body,submittedAt,commit{oid}}}}}}}",
+    "variables": {
+      "cursor": null,
+      "first": 10,
+      "query": "is:pr reviewed-by:me is:open sort:updated-desc repo:a/b repo:c/d updated:\u003e=2026-11-01"
+    }
+  },
+  {
+    "name": "merge_pr",
+    "query": "mutation($input:MergePullRequestInput!){mergePullRequest(input: $input){pullRequest{state,merged}}}",
+    "variables": {
+      "input": {
+        "pullRequestId": "PR_1",
+        "mergeMethod": "SQUASH"
+      }
+    }
+  },
+  {
+    "name": "enqueue_pr",
+    "query": "mutation($input:EnqueuePullRequestInput!){enqueuePullRequest(input: $input){mergeQueueEntry{id}}}",
+    "variables": {
+      "input": {
+        "pullRequestId": "PR_1"
+      }
+    }
+  },
+  {
+    "name": "resolve_thread",
+    "query": "mutation($input:ResolveReviewThreadInput!){resolveReviewThread(input: $input){thread{id,isResolved}}}",
+    "variables": {
+      "input": {
+        "threadId": "T_1"
+      }
+    }
+  },
+  {
+    "name": "unresolve_thread",
+    "query": "mutation($input:UnresolveReviewThreadInput!){unresolveReviewThread(input: $input){thread{id,isResolved}}}",
+    "variables": {
+      "input": {
+        "threadId": "T_1"
+      }
+    }
+  },
+  {
+    "name": "approve_pr",
+    "query": "mutation($input:AddPullRequestReviewInput!){addPullRequestReview(input: $input){pullRequestReview{id}}}",
+    "variables": {
+      "input": {
+        "pullRequestId": "PR_1",
+        "event": "APPROVE"
+      }
+    }
+  },
+  {
+    "name": "approve_pr_body",
+    "query": "mutation($input:AddPullRequestReviewInput!){addPullRequestReview(input: $input){pullRequestReview{id}}}",
+    "variables": {
+      "input": {
+        "pullRequestId": "PR_1",
+        "body": "lgtm",
+        "event": "APPROVE"
+      }
+    }
+  },
+  {
+    "name": "request_changes_pr",
+    "query": "mutation($input:AddPullRequestReviewInput!){addPullRequestReview(input: $input){pullRequestReview{id}}}",
+    "variables": {
+      "input": {
+        "pullRequestId": "PR_1",
+        "body": "fix",
+        "event": "REQUEST_CHANGES"
+      }
+    }
+  },
+  {
+    "name": "submit_batch_review",
+    "query": "mutation($input:AddPullRequestReviewInput!){addPullRequestReview(input: $input){pullRequestReview{id}}}",
+    "variables": {
+      "input": {
+        "pullRequestId": "PR_1",
+        "event": "REQUEST_CHANGES",
+        "threads": [
+          {
+            "body": "x",
+            "path": "a.go",
+            "line": 3,
+            "side": "RIGHT"
+          },
+          {
+            "body": "y",
+            "path": "b.go",
+            "line": 9,
+            "side": "RIGHT"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "submit_batch_review_approve",
+    "query": "mutation($input:AddPullRequestReviewInput!){addPullRequestReview(input: $input){pullRequestReview{id}}}",
+    "variables": {
+      "input": {
+        "pullRequestId": "PR_1",
+        "body": "ok",
+        "event": "APPROVE"
+      }
+    }
+  },
+  {
+    "name": "submit_batch_review_comment",
+    "query": "mutation($input:AddPullRequestReviewInput!){addPullRequestReview(input: $input){pullRequestReview{id}}}",
+    "variables": {
+      "input": {
+        "pullRequestId": "PR_1",
+        "body": "b",
+        "event": "COMMENT"
+      }
+    }
+  },
+  {
+    "name": "add_labels",
+    "query": "mutation($input:AddLabelsToLabelableInput!){addLabelsToLabelable(input: $input){labelable{__typename}}}",
+    "variables": {
+      "input": {
+        "labelableId": "PR_1",
+        "labelIds": [
+          "L1",
+          "L2"
+        ]
+      }
+    }
+  },
+  {
+    "name": "add_labels_empty",
+    "query": "mutation($input:AddLabelsToLabelableInput!){addLabelsToLabelable(input: $input){labelable{__typename}}}",
+    "variables": {
+      "input": {
+        "labelableId": "PR_1",
+        "labelIds": []
+      }
+    }
+  },
+  {
+    "name": "remove_labels",
+    "query": "mutation($input:RemoveLabelsFromLabelableInput!){removeLabelsFromLabelable(input: $input){labelable{__typename}}}",
+    "variables": {
+      "input": {
+        "labelableId": "PR_1",
+        "labelIds": [
+          "L1"
+        ]
+      }
+    }
+  },
+  {
+    "name": "request_reviews",
+    "query": "mutation($input:RequestReviewsInput!){requestReviews(input: $input){pullRequest{id}}}",
+    "variables": {
+      "input": {
+        "pullRequestId": "PR_1",
+        "userIds": [
+          "U1"
+        ],
+        "teamIds": []
+      }
+    }
+  },
+  {
+    "name": "request_reviews_teams",
+    "query": "mutation($input:RequestReviewsInput!){requestReviews(input: $input){pullRequest{id}}}",
+    "variables": {
+      "input": {
+        "pullRequestId": "PR_1",
+        "userIds": [],
+        "teamIds": [
+          "T1",
+          "T2"
+        ]
+      }
+    }
+  },
+  {
+    "name": "add_pr_review_thread",
+    "query": "mutation($input:AddPullRequestReviewThreadInput!){addPullRequestReviewThread(input: $input){thread{id}}}",
+    "variables": {
+      "input": {
+        "body": "body",
+        "path": "a.go",
+        "pullRequestId": "PR_1",
+        "line": 7,
+        "side": "RIGHT"
+      }
+    }
+  },
+  {
+    "name": "add_comment",
+    "query": "mutation($input:AddCommentInput!){addComment(input: $input){commentEdge{node{id}}}}",
+    "variables": {
+      "input": {
+        "subjectId": "PR_1",
+        "body": "hi"
+      }
+    }
+  },
+  {
+    "name": "update_comment",
+    "query": "mutation($input:UpdateIssueCommentInput!){updateIssueComment(input: $input){issueComment{id}}}",
+    "variables": {
+      "input": {
+        "id": "IC_1",
+        "body": "hi"
+      }
+    }
+  },
+  {
+    "name": "reply_to_thread",
+    "query": "mutation($input:AddPullRequestReviewThreadReplyInput!){addPullRequestReviewThreadReply(input: $input){comment{id}}}",
+    "variables": {
+      "input": {
+        "pullRequestReviewThreadId": "T_1",
+        "body": "hi"
+      }
+    }
+  },
+  {
+    "name": "mark_ready_for_review",
+    "query": "mutation($input:MarkPullRequestReadyForReviewInput!){markPullRequestReadyForReview(input: $input){pullRequest{id}}}",
+    "variables": {
+      "input": {
+        "pullRequestId": "PR_1"
+      }
+    }
+  }
+]
