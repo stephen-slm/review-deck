@@ -6,146 +6,160 @@ code is removed only when every row is ticked.
 
 Generated from `frontend/src` on 2026-12-03 (live routes only: `/my-prs`,
 `/review-requests`, `/flagged`, `/global-settings`, `/pr/:nodeId`,
-`/onboarding`).
+`/onboarding`). Completed the same day, when the Go, Wails and React code was removed.
 
-Legend: `[ ]` not started, `[~]` core done / UI pending, `[x]` done in core and UI.
+Legend: `[x]` done in core and UI. `[n/a]` has no caller on a live React route (see
+"Unreachable in React").
+
+Paths are relative to `native/src`, and core paths are in brackets.
 
 ## Bound methods
 
-| Status | Method | Used by (frontend/src) | Native |
-|---|---|---|---|
-| [ ] | App.SendNotification | pages/GlobalSettingsPage.tsx | |
-| [ ] | App.SetPollInterval | pages/GlobalSettingsPage.tsx | |
-| [ ] | App.SyncOrgMembers | components/pr/ReviewerAssign.tsx | |
-| [ ] | AuthService.GetUser | stores/authStore.ts | |
-| [ ] | AuthService.IsAuthenticated | stores/authStore.ts | |
-| [ ] | AuthService.Login | stores/authStore.ts | |
-| [ ] | AuthService.Logout | stores/authStore.ts | |
-| [ ] | PullRequestService.AddLabels | components/pr/LabelAssign.tsx | |
-| [ ] | PullRequestService.AddPRComment | components/pr/detail/CodeTourPanel.tsx | |
-| [ ] | PullRequestService.ApprovePR | stores/prStore.ts | |
-| [ ] | PullRequestService.GetFileContent | components/pr/DiffView.tsx, detail/CodeTourPanel.tsx | |
-| [ ] | PullRequestService.GetFilesSinceCommit | pages/PRDetailPage.tsx | |
-| [ ] | PullRequestService.GetMyPRsAllReposPage | pages/MyPRsPage.tsx | |
-| [ ] | PullRequestService.GetMyPRsPage | stores/prStore.ts | |
-| [ ] | PullRequestService.GetMyRecentMergedAllReposPage | pages/MyPRsPage.tsx | |
-| [ ] | PullRequestService.GetMyRecentMergedPage | stores/prStore.ts | |
-| [ ] | PullRequestService.GetOrgMembers | components/pr/ReviewerAssign.tsx | |
-| [ ] | PullRequestService.GetPRCheckRuns | pages/PRDetailPage.tsx | |
-| [ ] | PullRequestService.GetPRComments | pages/PRDetailPage.tsx | |
-| [ ] | PullRequestService.GetPRCommits | pages/PRDetailPage.tsx | |
-| [ ] | PullRequestService.GetPRFiles | pages/PRDetailPage.tsx | |
-| [ ] | PullRequestService.GetRepoLabels | stores/settingsStore.ts | |
-| [ ] | PullRequestService.GetReviewRequestsAllReposPage | pages/ReviewRequestsPage.tsx, stores/prStore.ts | |
-| [ ] | PullRequestService.GetReviewRequestsPage | stores/prStore.ts | |
-| [ ] | PullRequestService.GetReviewedByMeAllReposPage | pages/ReviewRequestsPage.tsx | |
-| [ ] | PullRequestService.GetReviewedByMePage | stores/prStore.ts | |
-| [ ] | PullRequestService.GetSinglePR | pages/PRDetailPage.tsx | |
-| [ ] | PullRequestService.GetSinglePRByNodeID | pages/PRDetailPage.tsx | |
-| [ ] | PullRequestService.GetTeamReviewRequestsPage | stores/prStore.ts | |
-| [ ] | PullRequestService.MarkReadyForReview | layout/CommandPalette.tsx, detail/DetailReadyForReviewButton.tsx | |
-| [ ] | PullRequestService.MergePR | stores/prStore.ts | |
-| [ ] | PullRequestService.RemoveLabels | components/pr/LabelAssign.tsx | |
-| [ ] | PullRequestService.ReplyToThread | pr/InlineComment.tsx, detail/CommentsTab.tsx | |
-| [ ] | PullRequestService.RequestChangesPR | stores/prStore.ts | |
-| [ ] | PullRequestService.RequestReviews | pr/ReviewerAssign.tsx, stores/prStore.ts | |
-| [ ] | PullRequestService.ResolveThread | pr/InlineComment.tsx, pages/PRDetailPage.tsx | |
-| [ ] | PullRequestService.SubmitBatchReview | pr/InlineComment.tsx, detail/PendingReviewBar.tsx | |
-| [ ] | PullRequestService.SyncTeamsForOrg | stores/settingsStore.ts | |
-| [ ] | PullRequestService.UnresolveThread | pr/InlineComment.tsx, pages/PRDetailPage.tsx | |
-| [ ] | PullRequestService.UpdatePRComment | detail/CodeTourPanel.tsx | |
-| [ ] | RepoService.AddRepo | stores/repoStore.ts | |
-| [ ] | RepoService.GetTrackedRepos | stores/repoStore.ts | |
-| [ ] | RepoService.RemoveRepo | stores/repoStore.ts | |
-| [ ] | SettingsService.AddExcludedRepo | stores/settingsStore.ts | |
-| [ ] | SettingsService.AddReviewPriority | stores/settingsStore.ts | |
-| [ ] | SettingsService.AddTrackedOrg | stores/settingsStore.ts | |
-| [ ] | SettingsService.GetCachedRepoLabels | stores/settingsStore.ts | |
-| [ ] | SettingsService.GetExcludedRepos | stores/settingsStore.ts | |
-| [ ] | SettingsService.GetReviewPriorities | stores/settingsStore.ts | |
-| [ ] | SettingsService.GetSetting / SetSetting (all keys) | stores/*, pages/MyPRsPage.tsx | |
-| [ ] | SettingsService.GetTrackedOrgs | stores/settingsStore.ts | |
-| [ ] | SettingsService.GetTrackedTeams | stores/settingsStore.ts | |
-| [ ] | SettingsService.RemoveExcludedRepo | stores/settingsStore.ts | |
-| [ ] | SettingsService.RemoveReviewPriority | stores/settingsStore.ts | |
-| [ ] | SettingsService.RemoveTrackedOrg | stores/settingsStore.ts | |
-| [ ] | SettingsService.SetTeamEnabled | stores/settingsStore.ts | |
-| [ ] | SettingsService.UpdateReviewPriorityOrder | stores/settingsStore.ts | |
-| [ ] | WorkspaceService.AppendCodeTourToDescription | detail/CodeTourPanel.tsx | |
-| [ ] | WorkspaceService.ApplyPRDescription | pages/PRDetailPage.tsx | |
-| [ ] | WorkspaceService.ApplyPRTitle | pages/PRDetailPage.tsx | |
-| [ ] | WorkspaceService.CancelAIReview | pages/PRDetailPage.tsx | |
-| [ ] | WorkspaceService.CancelAISummary | pages/PRDetailPage.tsx | |
-| [ ] | WorkspaceService.CancelCodeTour | pages/PRDetailPage.tsx | |
-| [ ] | WorkspaceService.CancelGenerateDescription | pages/PRDetailPage.tsx | |
-| [ ] | WorkspaceService.CancelGenerateTitle | pages/PRDetailPage.tsx | |
-| [ ] | WorkspaceService.CheckToolAvailability | pages/PRDetailPage.tsx | |
-| [ ] | WorkspaceService.CheckoutPR | layout/CommandPalette.tsx, pages/PRDetailPage.tsx | |
-| [ ] | WorkspaceService.DeleteAIReview | pages/PRDetailPage.tsx | |
-| [ ] | WorkspaceService.GetAIReview | pages/PRDetailPage.tsx | |
-| [ ] | WorkspaceService.GetAISummary | pages/PRDetailPage.tsx | |
-| [ ] | WorkspaceService.GetCodeTour | pages/PRDetailPage.tsx | |
-| [ ] | WorkspaceService.GetCurrentBranch | pages/PRDetailPage.tsx | |
-| [ ] | WorkspaceService.GetDefaultDescriptionPrompt | pages/GlobalSettingsPage.tsx | |
-| [ ] | WorkspaceService.GetDefaultReviewPrompt | pages/GlobalSettingsPage.tsx | |
-| [ ] | WorkspaceService.GetDefaultTitlePrompt | pages/GlobalSettingsPage.tsx | |
-| [ ] | WorkspaceService.OpenTerminal | layout/CommandPalette.tsx, pages/PRDetailPage.tsx | |
-| [ ] | WorkspaceService.SetCodeTourCommentID | detail/CodeTourPanel.tsx | |
-| [ ] | WorkspaceService.StartAIReview | pages/PRDetailPage.tsx | |
-| [ ] | WorkspaceService.StartAISummary | pages/PRDetailPage.tsx | |
-| [ ] | WorkspaceService.StartCodeTour | pages/PRDetailPage.tsx | |
-| [ ] | WorkspaceService.StartGenerateDescription | pages/PRDetailPage.tsx | |
-| [ ] | WorkspaceService.StartGenerateTitle | pages/PRDetailPage.tsx | |
+| Status | Method | Native |
+|---|---|---|
+| [x] | App.SendNotification | views/settings.rs test button → notify.rs |
+| [x] | App.SetPollInterval | views/settings.rs [services/mod.rs `set_poll_interval`] |
+| [x] | App.SyncOrgMembers | detail/assign.rs, when the member cache is empty [pull_requests.rs] |
+| [x] | AuthService.GetUser | state.rs [services/auth.rs] |
+| [x] | AuthService.IsAuthenticated | state.rs [services/auth.rs] |
+| [x] | AuthService.Login | views/token_form.rs → state.rs [services/auth.rs] |
+| [x] | AuthService.Logout | views/settings.rs, palette.rs → state.rs [services/auth.rs] |
+| [x] | PullRequestService.AddLabels | detail/assign.rs label picker |
+| [x] | PullRequestService.AddPRComment | detail/ai_panels.rs (post code tour), detail/conversation.rs (general comment) |
+| [x] | PullRequestService.ApprovePR | detail/actions.rs `approve` |
+| [x] | PullRequestService.GetFileContent | detail/view.rs `fetch_content` (context expansion), detail/tour_snippet.rs |
+| [x] | PullRequestService.GetFilesSinceCommit | detail/view.rs `load_since_files` |
+| [x] | PullRequestService.GetMyPRsAllReposPage | prs.rs `ListKey::fetch` |
+| [n/a] | PullRequestService.GetMyPRsPage | per-org store action with no live caller; prs.rs uses the all-repos form |
+| [x] | PullRequestService.GetMyRecentMergedAllReposPage | prs.rs `ListKey::fetch` (14 days) |
+| [n/a] | PullRequestService.GetMyRecentMergedPage | as GetMyPRsPage |
+| [x] | PullRequestService.GetOrgMembers | detail/assign.rs reviewer picker |
+| [x] | PullRequestService.GetPRCheckRuns | detail/view.rs `load_checks` |
+| [x] | PullRequestService.GetPRComments | detail/view.rs `load_comments` |
+| [x] | PullRequestService.GetPRCommits | detail/view.rs `load_node_details` |
+| [x] | PullRequestService.GetPRFiles | detail/view.rs `load_files` |
+| [x] | PullRequestService.GetRepoLabels | detail/assign.rs, after the cached labels |
+| [x] | PullRequestService.GetReviewRequestsAllReposPage | prs.rs `ListKey::fetch` (direct and team) |
+| [n/a] | PullRequestService.GetReviewRequestsPage | as GetMyPRsPage |
+| [x] | PullRequestService.GetReviewedByMeAllReposPage | prs.rs `ListKey::fetch` |
+| [n/a] | PullRequestService.GetReviewedByMePage | as GetMyPRsPage |
+| [x] | PullRequestService.GetSinglePR | detail/view.rs `start_refresh` |
+| [x] | PullRequestService.GetSinglePRByNodeID | detail/view.rs `start_refresh` (first load) |
+| [n/a] | PullRequestService.GetTeamReviewRequestsPage | as GetMyPRsPage |
+| [x] | PullRequestService.MarkReadyForReview | detail/rail.rs, palette.rs → detail/actions.rs |
+| [x] | PullRequestService.MergePR | detail/actions.rs `merge`, prs.rs (list rows) |
+| [x] | PullRequestService.RemoveLabels | detail/assign.rs label picker |
+| [x] | PullRequestService.ReplyToThread | detail/threads.rs `submit_reply` |
+| [x] | PullRequestService.RequestChangesPR | detail/actions.rs `submit_request_changes` |
+| [x] | PullRequestService.RequestReviews | detail/assign.rs |
+| [x] | PullRequestService.ResolveThread | detail/threads.rs (optimistic, rolled back on error) |
+| [x] | PullRequestService.SubmitBatchReview | detail/composer.rs, detail/pending_review.rs |
+| [n/a] | PullRequestService.SyncTeamsForOrg | only in unrouted SettingsPage.tsx |
+| [x] | PullRequestService.UnresolveThread | detail/threads.rs |
+| [x] | PullRequestService.UpdatePRComment | detail/ai_panels.rs (update posted tour) |
+| [x] | RepoService.AddRepo | palette.rs |
+| [x] | RepoService.GetTrackedRepos | detail/view.rs (local clone lookup) |
+| [n/a] | RepoService.RemoveRepo | only in unrouted SettingsPage.tsx |
+| [n/a] | SettingsService.AddExcludedRepo | only in unrouted SettingsPage.tsx |
+| [n/a] | SettingsService.AddReviewPriority | only in unrouted SettingsPage.tsx |
+| [n/a] | SettingsService.AddTrackedOrg | only in unrouted SettingsPage.tsx |
+| [x] | SettingsService.GetCachedRepoLabels | detail/assign.rs |
+| [n/a] | SettingsService.GetExcludedRepos | only in unrouted SettingsPage.tsx (core still applies them to searches) |
+| [x] | SettingsService.GetReviewPriorities | prs.rs, detail/view.rs |
+| [x] | SettingsService.GetSetting / SetSetting (all keys) | preferences.rs, views/settings.rs typed setters, views/my_prs.rs, detail/viewed.rs, detail/findings.rs |
+| [x] | SettingsService.GetTrackedOrgs | prs.rs, detail/assign.rs |
+| [x] | SettingsService.GetTrackedTeams | prs.rs |
+| [n/a] | SettingsService.RemoveExcludedRepo | only in unrouted SettingsPage.tsx |
+| [n/a] | SettingsService.RemoveReviewPriority | only in unrouted SettingsPage.tsx |
+| [n/a] | SettingsService.RemoveTrackedOrg | only in unrouted SettingsPage.tsx |
+| [n/a] | SettingsService.SetTeamEnabled | only in unrouted SettingsPage.tsx |
+| [n/a] | SettingsService.UpdateReviewPriorityOrder | only in unrouted SettingsPage.tsx |
+| [x] | WorkspaceService.AppendCodeTourToDescription | detail/ai_panels.rs |
+| [x] | WorkspaceService.ApplyPRDescription | detail/ai_panels.rs (Apply, Apply keeping current) |
+| [x] | WorkspaceService.ApplyPRTitle | detail/ai_panels.rs |
+| [x] | WorkspaceService.CancelAIReview | detail/ai_panels.rs |
+| [x] | WorkspaceService.CancelAISummary | detail/ai_panels.rs |
+| [x] | WorkspaceService.CancelCodeTour | detail/ai_panels.rs |
+| [x] | WorkspaceService.CancelGenerateDescription | detail/ai_panels.rs |
+| [x] | WorkspaceService.CancelGenerateTitle | detail/ai_panels.rs |
+| [x] | WorkspaceService.CheckToolAvailability | detail/view.rs `check_tools` |
+| [x] | WorkspaceService.CheckoutPR | detail/header.rs, palette.rs → detail/actions.rs |
+| [x] | WorkspaceService.DeleteAIReview | detail/ai_panels.rs (Delete, and before a re-run) |
+| [x] | WorkspaceService.GetAIReview | detail/ai_panels.rs `load_ai_cache` |
+| [x] | WorkspaceService.GetAISummary | detail/ai_panels.rs `load_ai_cache` |
+| [x] | WorkspaceService.GetCodeTour | detail/ai_panels.rs `load_ai_cache` |
+| [x] | WorkspaceService.GetCurrentBranch | detail/view.rs |
+| [x] | WorkspaceService.GetDefaultDescriptionPrompt | views/settings.rs |
+| [x] | WorkspaceService.GetDefaultReviewPrompt | views/settings.rs |
+| [x] | WorkspaceService.GetDefaultTitlePrompt | views/settings.rs |
+| [x] | WorkspaceService.OpenTerminal | detail/header.rs, palette.rs → detail/actions.rs |
+| [x] | WorkspaceService.SetCodeTourCommentID | detail/ai_panels.rs |
+| [x] | WorkspaceService.StartAIReview | detail/ai_panels.rs (structured review, Shift+E) |
+| [x] | WorkspaceService.StartAISummary | detail/ai_panels.rs |
+| [x] | WorkspaceService.StartCodeTour | detail/ai_panels.rs |
+| [x] | WorkspaceService.StartGenerateDescription | detail/ai_panels.rs (Shift+D) |
+| [x] | WorkspaceService.StartGenerateTitle | detail/ai_panels.rs (Shift+H) |
 
 ## Backend behaviour with no direct frontend call
 
-| Status | Behaviour | Source | Native |
-|---|---|---|---|
-| [ ] | PATH augmentation for Finder launches | main.go `ensurePATH` | |
-| [ ] | Background poller: refreshes PR cache, metrics snapshots, prunes stale rows; started on launch, interval setting | internal/services/poller.go, app.go | |
-| [ ] | Authenticated image proxy for markdown images and avatars | app.go `ImageProxyMiddleware` | |
-| [ ] | Debug log events from the GitHub client (`debug:log`) to the debug panel | app.go `emitDebugLog`, layout/DebugPanel.tsx | |
-| [ ] | AI task lifecycle events (`ai:*`, `description:*`, `title:*`, `tour:*`, `summary:*` started/result/error) | internal/services/workspace.go | |
+| Status | Behaviour | Native |
+|---|---|---|
+| [x] | PATH augmentation for Finder launches | main.rs [env.rs] |
+| [x] | Background poller (cache refresh, metrics, pruning, interval setting) | runtime.rs starts and stops it [services/poller.rs] |
+| [x] | Authenticated image fetch for markdown images and avatars | image_client.rs [github `fetch_image`, host allowlist, 20 MB cap] |
+| [x] | Debug log events to the debug panel | runtime.rs → state.rs → views/debug_panel.rs |
+| [x] | AI task lifecycle events | detail/ai_panels.rs: callbacks over a channel, scoped to the PR and request |
 
 ## Global keys (hooks/useVimNavigation.ts)
 
-| Status | Key | Action |
+| Status | Key | Native |
 |---|---|---|
-| [ ] | Cmd+K | Command palette |
-| [ ] | Cmd+1..5 | Sidebar routes (TAB_ROUTES) |
-| [ ] | 1..8 | Direct tab on current page |
-| [ ] | Escape | Close overlay / onEscape |
-| [ ] | ? | Shortcut overlay |
-| [ ] | ` | Toggle debug panel |
-| [ ] | j / k | Move down / up |
-| [ ] | g g / G | Top / bottom |
-| [ ] | Shift+D / Shift+H / Shift+E | Generate description / title / review |
-| [ ] | Enter / l | Open |
-| [ ] | o | Open in GitHub (selected PRs) |
-| [ ] | n / N | Next / previous page |
-| [ ] | / | Focus search |
-| [ ] | R | Refresh |
-| [ ] | r / u | Resolve / unresolve thread |
-| [ ] | h | Previous tab |
-| [ ] | Backspace | Go back |
-| [ ] | a / b | Assign reviewer / label |
-| [ ] | m | Merge |
-| [ ] | A | Approve |
-| [ ] | d | Request changes |
-| [ ] | v | Visual select |
-| [ ] | Space | Pick / expand file |
-| [ ] | c | Copy |
-| [ ] | x | Hide |
-| [ ] | t / s / f | Toggle drafts / stacked / approved-by-me |
-| [ ] | Shift+J / Shift+K | Smooth scroll |
+| [x] | Cmd+K | palette.rs |
+| [x] | Cmd+1..5 | app.rs (Cmd+1–4; Cmd+5 had no route in React) |
+| [x] | 1..8 | views/my_prs.rs 1–2, views/settings.rs 1–3, detail/view.rs 1–6 |
+| [x] | Escape | views/table.rs, detail/view.rs, palette, overlays |
+| [x] | ? | views/shortcuts.rs |
+| [x] | ` | views/debug_panel.rs |
+| [x] | j / k | views/table.rs, detail/view.rs, views/settings.rs, diff pane, file tree |
+| [x] | g g / G | views/table.rs, detail/view.rs |
+| [x] | Shift+D / Shift+H / Shift+E | palette.rs bindings, detail/ai_panels.rs handlers |
+| [x] | Enter / l | views/table.rs, detail/view.rs |
+| [x] | o | views/table.rs, detail/actions.rs |
+| [x] | n / N | views/table.rs |
+| [x] | / | views/table.rs, file tree filter |
+| [x] | R | views/table.rs (not on Flagged, as React), detail/view.rs |
+| [x] | r / u | detail/threads.rs |
+| [x] | h | detail/view.rs, views/settings.rs |
+| [x] | Backspace | app.rs, PR page only (as React) |
+| [x] | a / b | detail/view.rs |
+| [x] | m | detail/view.rs |
+| [x] | A | detail/view.rs |
+| [x] | d | detail/view.rs |
+| [x] | v | views/table.rs |
+| [x] | Space | views/table.rs, detail/diff_pane.rs, detail/threads.rs |
+| [x] | c | views/table.rs, detail/view.rs |
+| [x] | x | views/table.rs (Reviews only, as React) |
+| [x] | t / s / f | views/table.rs (f only on Reviews) |
+| [x] | Shift+J / Shift+K | views/table.rs, detail/view.rs, views/settings.rs |
 
 Component-local keys (Enter to submit, Escape to cancel in comment boxes,
 request-changes dialog, settings inputs, onboarding) are covered by the
 component that owns them.
 
+## Unreachable in React
+
+`pages/SettingsPage.tsx` is not routed: `/settings` redirects to `/global-settings`
+(`App.tsx`). So org tracking, team sync and toggles, review priorities, excluded repos,
+repo removal and flag-rule editing had no UI in the shipped app. The core keeps all of
+them (`services/settings.rs`, `services/repos.rs`, `services/flags.rs`), and the native
+app applies stored values exactly as Go did. An existing database keeps working. The
+per-org `Get*Page` store actions had no caller either; the pages use the all-repos forms.
+
 ## Deliberate deviations
 
-Places where the native app knowingly differs from the React app.
+Places where the native app knowingly differs from the React app. The user accepted
+the detail tabs, the structured AI review and dropping AI events for another PR on
+2026-12-03.
 
 - **Error banner on every list failure.** The React list pages swallowed most fetch
   errors (their own fetch, page-change and auto-fill calls only cleared the loading flag;
@@ -155,3 +169,31 @@ Places where the native app knowingly differs from the React app.
   auto-fill would try again on the next render after a failed fetch.
   The native table stops auto-filling while the list error is set. Refresh, a page change
   or a page-size change clears the error, and auto-fill resumes.
+- **CodeRabbit layout.** React's eight detail tabs are now six focusable sections. Code
+  tour lives in the AI section (key 6), and Activity is a view inside Conversation, so
+  keys 7 and 8 are gone.
+- **Structured AI review.** Codex returns JSON (`--output-schema`), shown as summary,
+  cohorts and inline finding cards. Markdown reviews cached by the Go app still render.
+- **Merge is always squash**, as the React detail page did. The method chooser is gone.
+- **Toasts on success and error** for detail approve, merge and request changes, palette
+  checkout and terminal, and Add Repo. React showed some errors inline and swallowed others.
+- **AI cancel returns to idle** instead of showing "cancelled" as an error. Events for
+  another PR or a superseded run are dropped. React's global events could show another
+  PR's result.
+- **SetPollInterval also saves the interval**, so it survives a restart.
+- **Context expansion reads the head commit**, falling back to the branch name.
+- **General comment box** in Conversation posts a PR comment (`AddPRComment`), which React
+  only used for the code tour.
+
+## Live verification (2026-12-03)
+
+Run against a real PR (paxosglobal/paxos-infra#45735) through the core and native
+functions the PR page calls, with a throwaway database. The PR was restored afterwards.
+
+- AI review: `codex exec --output-schema` returned a structured review (summary, cohorts).
+- Generate title → `ApplyPRTitle`: GitHub showed the generated title.
+- Generate description → `ApplyPRDescription`: GitHub showed the generated body.
+- Code tour → `tourToMarkdown` → `AddPRComment` → `SetCodeTourCommentID` →
+  `UpdatePRComment` → `AppendCodeTourToDescription`: comment posted, then updated, its ID
+  stored, and the tour appended to the description.
+- Release build read-only smoke test: My PRs and the PR page with 56 files loaded.
