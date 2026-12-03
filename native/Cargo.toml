@@ -6,6 +6,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[lib]
+name = "review_deck_native"
+path = "src/lib.rs"
+
 [[bin]]
 name = "review-deck"
 path = "src/main.rs"
@@ -14,7 +18,9 @@ path = "src/main.rs"
 gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 gpui-component = { version = "=0.5.1", default-features = false }
 gpui-component-assets = "=0.5.1"
+pulldown-cmark = { version = "0.13", default-features = false }
 review-deck-core = { path = "../core" }
+syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
 
 [dev-dependencies]
 gpui = { version = "=0.2.2", features = ["test-support"] }
