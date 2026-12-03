@@ -949,3 +949,57 @@ fn a_pasted_picture_asks_for_its_signed_url_and_never_stacks_its_alt_text(cx: &m
         placeholder.size
     );
 }
+
+#[gpui::test]
+fn close_needs_a_second_click_then_closes_the_pr(cx: &mut TestAppContext) {
+    let harness = harness();
+    harness.fake.on_graphql(
+        "closePullRequest(",
+        r#"{"data":{"closePullRequest":{"pullRequest":{"id":"PR_1"}}}}"#,
+    );
+    let (root, view, cx) = open_detail(&harness, cx);
+
+    click(cx, "detail-close");
+    assert!(
+        calls(&harness, "closePullRequest(").is_empty(),
+        "the first click only arms"
+    );
+    assert!(cx.update(|_, cx| view.read(cx).actions.close_armed));
+
+    // The refresh after closing fetches the PR as GitHub now has it.
+    let mut node = pr_node("Feature", "head1");
+    node["state"] = json!("CLOSED");
+    set_pr_node(&harness.fake, node);
+    click(cx, "detail-close");
+    let sent = calls(&harness, "closePullRequest(");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["input"]["pullRequestId"], NODE);
+    assert_eq!(
+        cx.update(|_, cx| view.read(cx).pull_request().unwrap().state.clone()),
+        "CLOSED"
+    );
+    // (Debug bounds outlive a frame, so check the state the button is gated on.)
+    assert!(!cx.update(|_, cx| view.read(cx).actions.close_armed));
+    assert!(toasts(&root, cx).is_empty());
+}
+
+#[gpui::test]
+fn close_from_the_palette_toasts_the_outcome(cx: &mut TestAppContext) {
+    let harness = harness();
+    harness.fake.on_graphql_response(
+        "closePullRequest(",
+        200,
+        r#"{"errors":[{"message":"forbidden"}]}"#,
+    );
+    let (root, view, cx) = open_detail(&harness, cx);
+    cx.update(|_, cx| view.update(cx, |view, cx| view.close_pr_from_palette(cx)));
+    cx.run_until_parked();
+    assert_eq!(calls(&harness, "closePullRequest(").len(), 1);
+    assert!(
+        toasts(&root, cx)
+            .iter()
+            .any(|(t, kind)| t.contains("forbidden") && *kind == ToastKind::Error),
+        "{:?}",
+        toasts(&root, cx)
+    );
+}

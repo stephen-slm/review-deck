@@ -609,6 +609,11 @@ impl<'a> PullRequestService<'a> {
         Ok(labels)
     }
 
+    /// Close the pull request without merging (no Go counterpart).
+    pub fn close_pr(&self, pr_node_id: &str) -> Result<()> {
+        self.client()?.close_pull_request(pr_node_id)
+    }
+
     pub fn mark_ready_for_review(&self, pr_node_id: &str) -> Result<()> {
         self.client()?.mark_ready_for_review(pr_node_id)
     }

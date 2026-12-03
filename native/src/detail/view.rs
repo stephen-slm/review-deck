@@ -291,6 +291,10 @@ pub struct ActionState {
     pub merge_error: Option<String>,
     pub marking_ready: bool,
     pub ready_error: Option<String>,
+    /// The first click on Close arms it; the second closes the PR.
+    pub close_armed: bool,
+    pub closing: bool,
+    pub close_error: Option<String>,
 }
 
 pub struct PrDetail {

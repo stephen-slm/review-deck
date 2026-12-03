@@ -24,6 +24,8 @@ const ADD_COMMENT: &str =
     "mutation($input:AddCommentInput!){addComment(input: $input){commentEdge{node{id}}}}";
 const UPDATE_COMMENT: &str = "mutation($input:UpdateIssueCommentInput!){updateIssueComment(input: $input){issueComment{id}}}";
 const REPLY_TO_THREAD: &str = "mutation($input:AddPullRequestReviewThreadReplyInput!){addPullRequestReviewThreadReply(input: $input){comment{id}}}";
+const CLOSE_PR: &str =
+    "mutation($input:ClosePullRequestInput!){closePullRequest(input: $input){pullRequest{id}}}";
 const MARK_READY: &str = "mutation($input:MarkPullRequestReadyForReviewInput!){markPullRequestReadyForReview(input: $input){pullRequest{id}}}";
 
 #[cfg(test)]
@@ -285,6 +287,13 @@ impl Client {
         Ok(data.add_pull_request_review_thread_reply.comment.id)
     }
 
+    /// Close a pull request without merging it.
+    pub fn close_pull_request(&self, pr_node_id: &str) -> Result<()> {
+        self.mutate::<Ignored>(CLOSE_PR, json!({ "pullRequestId": pr_node_id }))
+            .wrap_err("close pull request")
+            .map(drop)
+    }
+
     /// Mark a draft pull request ready for review.
     pub fn mark_ready_for_review(&self, pr_node_id: &str) -> Result<()> {
         self.mutate::<Ignored>(MARK_READY, json!({ "pullRequestId": pr_node_id }))
@@ -422,6 +431,11 @@ mod tests {
             (
                 "markPullRequestReadyForReview",
                 Box::new(|c| c.mark_ready_for_review("PR_1")),
+                json!({"pullRequestId": "PR_1"}),
+            ),
+            (
+                "closePullRequest",
+                Box::new(|c| c.close_pull_request("PR_1")),
                 json!({"pullRequestId": "PR_1"}),
             ),
         ];

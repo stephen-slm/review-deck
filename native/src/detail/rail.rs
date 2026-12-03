@@ -490,12 +490,49 @@ impl PrDetail {
                 .into_any_element()
         };
 
+        let close = (pr.state == "OPEN").then(|| {
+            let label = if a.closing {
+                "Closing..."
+            } else if a.close_armed {
+                "Click again to close"
+            } else {
+                "Close pull request"
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    action_button(
+                        "detail-close",
+                        IconName::CircleX.path(),
+                        label,
+                        None,
+                        if a.close_armed {
+                            Tone::Red.colors(dark)
+                        } else {
+                            (p.border, p.muted)
+                        },
+                        a.closing,
+                        p,
+                    )
+                    .tooltip(|window, cx| {
+                        Tooltip::new("Close without merging (click twice)").build(window, cx)
+                    })
+                    .when(!a.closing, |el| {
+                        el.on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_pr(cx)))
+                    }),
+                )
+                .children(inline_error("detail-close-error", &a.close_error, p))
+        });
+
         section_card(p)
             .child(section_title("Actions", p))
             .child(approve)
             .child(request)
             .children(ready)
             .child(merge)
+            .children(close)
     }
 
     fn render_reviewers(&self, pr: &PullRequest, p: Palette, cx: &mut Context<Self>) -> Div {

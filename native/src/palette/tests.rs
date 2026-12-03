@@ -206,6 +206,7 @@ fn detail_offers_pr_workspace_and_ai_commands() {
     ctx.detail = Some(DetailContext {
         head_ref: "feat/x".into(),
         is_draft: true,
+        is_open: true,
         author: "octocat".into(),
         has_local_clone: true,
     });
@@ -229,6 +230,7 @@ fn detail_offers_pr_workspace_and_ai_commands() {
             "Checkout Branch: feat/x",
             "Open Terminal in Repo",
             "Mark Ready for Review",
+            "Close Pull Request",
             "Generate AI Review",
         ]
     );
@@ -243,7 +245,7 @@ fn detail_offers_pr_workspace_and_ai_commands() {
         [
             (NAVIGATION, 6),
             (ACTIONS, 6),
-            (PR_ACTIONS, 7),
+            (PR_ACTIONS, 8),
             (WORKSPACE, 2),
             (AI, 1),
             (THEME, 3),
@@ -259,6 +261,8 @@ fn detail_offers_pr_workspace_and_ai_commands() {
     let commands = build_commands(&ctx);
     assert!(commands.iter().all(|c| c.category != WORKSPACE));
     assert!(!ids(&commands).contains(&"pr:mark-ready"));
+    // A closed or merged PR offers no Close.
+    assert!(!ids(&commands).contains(&"pr:close"));
 }
 
 #[test]

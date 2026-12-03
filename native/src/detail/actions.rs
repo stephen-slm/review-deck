@@ -16,6 +16,9 @@ use super::view::{PrDetail, Section, merge_blocker, viewer_approved};
 use crate::prs::ListKey;
 use crate::ui::toast::ToastKind;
 
+/// How long an armed Close button waits for the confirming click.
+const CLOSE_ARM_SECONDS: u64 = 4;
+
 impl PrDetail {
     fn open_pr(&self) -> Option<&PullRequest> {
         self.pr.as_deref().filter(|pr| pr.state == "OPEN")
@@ -196,6 +199,82 @@ impl PrDetail {
                     Err(error) => {
                         if show_error {
                             this.actions.ready_error = Some(error);
+                        }
+                    }
+                }
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Close on the rail: the first click arms the button, the second closes the PR. An
+    /// armed button disarms by itself after a few seconds.
+    pub fn close_pr(&mut self, cx: &mut Context<Self>) {
+        if self.open_pr().is_none() || self.actions.closing {
+            return;
+        }
+        if !self.actions.close_armed {
+            self.actions.close_armed = true;
+            self.actions.close_error = None;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(CLOSE_ARM_SECONDS))
+                    .await;
+                this.update(cx, |this, cx| {
+                    if this.actions.close_armed && !this.actions.closing {
+                        this.actions.close_armed = false;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+            cx.notify();
+            return;
+        }
+        self.run_close(false, cx);
+    }
+
+    /// The palette's "Close Pull Request": choosing the command is the confirmation, and
+    /// the outcome is a toast, as nothing on the page shows it.
+    pub fn close_pr_from_palette(&mut self, cx: &mut Context<Self>) {
+        self.run_close(true, cx);
+    }
+
+    fn run_close(&mut self, toast: bool, cx: &mut Context<Self>) {
+        let Some(pr) = self.open_pr().cloned() else {
+            return;
+        };
+        if self.actions.closing {
+            return;
+        }
+        self.actions.closing = true;
+        self.actions.close_armed = false;
+        self.actions.close_error = None;
+        let node_id = pr.node_id.clone();
+        let number = pr.number;
+        self.spawn_action(
+            move |core| {
+                core.pull_requests()
+                    .close_pr(&node_id)
+                    .map_err(|e| e.to_string())
+            },
+            move |this, result, cx| {
+                this.actions.closing = false;
+                match result {
+                    Ok(()) => {
+                        if toast {
+                            this.toast(format!("Closed #{number}"), ToastKind::Success, cx);
+                        }
+                        this.update_pr(|pr| pr.state = "CLOSED".into());
+                        this.refresh(cx);
+                    }
+                    Err(error) => {
+                        if toast {
+                            this.toast(error, ToastKind::Error, cx);
+                        } else {
+                            this.actions.close_error = Some(error);
                         }
                     }
                 }

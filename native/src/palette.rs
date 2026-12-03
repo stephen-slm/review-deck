@@ -127,6 +127,7 @@ pub enum CommandKind {
     Checkout,
     OpenTerminal,
     MarkReady,
+    ClosePr,
     OpenPr(String),
     AddRepo,
 }
@@ -145,6 +146,7 @@ impl Clone for CommandKind {
             Self::Checkout => Self::Checkout,
             Self::OpenTerminal => Self::OpenTerminal,
             Self::MarkReady => Self::MarkReady,
+            Self::ClosePr => Self::ClosePr,
             Self::OpenPr(node_id) => Self::OpenPr(node_id.clone()),
             Self::AddRepo => Self::AddRepo,
         }
@@ -166,6 +168,7 @@ impl std::fmt::Debug for CommandKind {
             Self::Checkout => f.write_str("Checkout"),
             Self::OpenTerminal => f.write_str("OpenTerminal"),
             Self::MarkReady => f.write_str("MarkReady"),
+            Self::ClosePr => f.write_str("ClosePr"),
             Self::AddRepo => f.write_str("AddRepo"),
         }
     }
@@ -272,6 +275,8 @@ impl PageCommand {
 pub struct DetailContext {
     pub head_ref: String,
     pub is_draft: bool,
+    /// `state == "OPEN"`: Close applies.
+    pub is_open: bool,
     pub author: String,
     /// A tracked repo with a local path matches the PR's repo.
     pub has_local_clone: bool,
@@ -552,6 +557,16 @@ pub fn build_commands(ctx: &CommandContext) -> Vec<Command> {
                     PR_ACTIONS,
                     AppIcon::CircleDot,
                     CommandKind::MarkReady,
+                ));
+            }
+            if pr.is_open {
+                cmds.push(Command::new(
+                    "pr:close",
+                    "Close Pull Request",
+                    "",
+                    PR_ACTIONS,
+                    AppIcon::X,
+                    CommandKind::ClosePr,
                 ));
             }
         }
@@ -1219,6 +1234,7 @@ pub fn commands_for(
                 has_local_clone: d.local_path().is_some(),
                 head_ref: pr.head_ref.clone(),
                 is_draft: pr.is_draft,
+                is_open: pr.state == "OPEN",
                 author: pr.author.clone(),
             })
         }),
@@ -1292,6 +1308,11 @@ pub fn run(
         CommandKind::MarkReady => {
             if let Some(detail) = detail {
                 detail.update(cx, |d, cx| d.mark_ready_from_palette(cx));
+            }
+        }
+        CommandKind::ClosePr => {
+            if let Some(detail) = detail {
+                detail.update(cx, |d, cx| d.close_pr_from_palette(cx));
             }
         }
         CommandKind::AddRepo => add_repo(state.clone(), cx),
