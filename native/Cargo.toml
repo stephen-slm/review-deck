@@ -1,0 +1,20 @@
+[package]
+name = "review-deck-native"
+description = "Review Deck native GPUI application"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "review-deck"
+path = "src/main.rs"
+
+[dependencies]
+gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+gpui-component = { version = "=0.5.1", default-features = false }
+gpui-component-assets = "=0.5.1"
+review-deck-core = { path = "../core" }
+
+[dev-dependencies]
+gpui = { version = "=0.2.2", features = ["test-support"] }

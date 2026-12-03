@@ -1,0 +1,20 @@
+[workspace]
+members = ["core", "native"]
+default-members = ["core", "native"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+
+# Keep the native frame and highlighting paths fast in local builds, as Peeker and GitButler do.
+[profile.dev.package]
+gpui = { opt-level = 3 }
+gpui-component = { opt-level = 3 }
+gpui_sum_tree = { opt-level = 3 }
+taffy = { opt-level = 3 }
+syntect = { opt-level = 3 }
+fancy-regex = { opt-level = 3 }
+regex-automata = { opt-level = 3 }

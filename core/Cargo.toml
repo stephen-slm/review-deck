@@ -1,0 +1,9 @@
+[package]
+name = "review-deck-core"
+description = "Review Deck engine: GitHub, storage, services and AI tasks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]

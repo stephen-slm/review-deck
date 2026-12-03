@@ -44,3 +44,6 @@ build/bin/
 # Environment / secrets
 .env
 .env.*
+
+# Rust build output
+/target/
