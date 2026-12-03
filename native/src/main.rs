@@ -56,12 +56,12 @@ fn main() {
                 move |window, cx| match state {
                     Ok(state) => {
                         // Development aid for screenshots: `REVIEW_DECK_START_ROUTE=settings`
-                        // (or `reviews`, `flagged`, `pr:<node ID>`).
+                        // (or `settings:tracking`, `reviews`, `flagged`, `pr:<node ID>`).
                         #[cfg(debug_assertions)]
                         {
                             use review_deck_native::route::Route;
                             let start = match std::env::var("REVIEW_DECK_START_ROUTE").as_deref() {
-                                Ok("settings") => Some(Route::Settings),
+                                Ok("settings" | "settings:tracking") => Some(Route::Settings),
                                 Ok("reviews") => Some(Route::Reviews),
                                 Ok("flagged") => Some(Route::Flagged),
                                 Ok(other) => other.strip_prefix("pr:").map(|id| Route::Detail {
@@ -74,6 +74,16 @@ fn main() {
                             }
                         }
                         let root = cx.new(|cx| Root::new(state, window, cx));
+                        #[cfg(debug_assertions)]
+                        if std::env::var("REVIEW_DECK_START_ROUTE").as_deref()
+                            == Ok("settings:tracking")
+                            && let Some(review_deck_native::app::Screen::Settings(view)) =
+                                root.read(cx).screen()
+                        {
+                            let view = view.clone();
+                            use review_deck_native::views::settings::SettingsTab;
+                            view.update(cx, |view, cx| view.set_tab(SettingsTab::Tracking, cx));
+                        }
                         // Development aid for screenshots: `REVIEW_DECK_OPEN_PALETTE=<query>`
                         // opens the command palette once the window has drawn.
                         #[cfg(debug_assertions)]

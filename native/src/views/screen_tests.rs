@@ -20,15 +20,16 @@ use crate::views::settings::{
     NumberSetting, PROMPT_DEBOUNCE, PromptKind, SettingsTab, SettingsView, SizeBucket,
 };
 
-const VIEWER: &str = r#"{"data":{"viewer":{"login":"octocat","name":"Mona","avatarUrl":""}}}"#;
+pub(super) const VIEWER: &str =
+    r#"{"data":{"viewer":{"login":"octocat","name":"Mona","avatarUrl":""}}}"#;
 
-struct Harness {
+pub(super) struct Harness {
     _dir: TempDir,
-    core: Arc<Core>,
-    fake: FakeTransport,
+    pub(super) core: Arc<Core>,
+    pub(super) fake: FakeTransport,
 }
 
-fn harness(signed_in: bool) -> Harness {
+pub(super) fn harness(signed_in: bool) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let fake = FakeTransport::new();
     let transport = fake.clone();
@@ -48,7 +49,7 @@ fn harness(signed_in: bool) -> Harness {
     }
 }
 
-fn open<'a>(
+pub(super) fn open<'a>(
     harness: &Harness,
     cx: &'a mut TestAppContext,
 ) -> (Entity<Root>, &'a mut VisualTestContext) {
@@ -68,26 +69,29 @@ fn open<'a>(
     (root, cx)
 }
 
-fn state(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<AppState> {
+pub(super) fn state(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<AppState> {
     cx.update(|_, cx| root.read(cx).state().clone())
 }
 
-fn route(root: &Entity<Root>, cx: &mut VisualTestContext) -> Route {
+pub(super) fn route(root: &Entity<Root>, cx: &mut VisualTestContext) -> Route {
     cx.update(|_, cx| root.read(cx).state().read(cx).route().clone())
 }
 
-fn settings_view(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<SettingsView> {
+pub(super) fn settings_view(
+    root: &Entity<Root>,
+    cx: &mut VisualTestContext,
+) -> Entity<SettingsView> {
     cx.update(|_, cx| match root.read(cx).screen() {
         Some(Screen::Settings(view)) => view.clone(),
         _ => panic!("settings is not open"),
     })
 }
 
-fn setting(harness: &Harness, key: &str) -> Option<String> {
+pub(super) fn setting(harness: &Harness, key: &str) -> Option<String> {
     harness.core.settings().get_setting(key).unwrap()
 }
 
-fn click(cx: &mut VisualTestContext, selector: &'static str) {
+pub(super) fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let bounds = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is not rendered"));

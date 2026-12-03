@@ -228,9 +228,9 @@ impl PrStore {
     }
 }
 
-/// Reads the list settings from the database (App.tsx's startup loads, done when a list
-/// screen opens so edits made in Settings apply).
-fn read_settings(core: &Core) -> (ListSettings, i64) {
+/// Reads the list settings and `pr_page_size` from the database (App.tsx's startup loads,
+/// done when a list screen opens so edits made in Settings apply).
+pub fn read_list_settings(core: &Core) -> (ListSettings, i64) {
     let settings = core.settings();
     let orgs = settings.get_tracked_orgs().unwrap_or_default();
     let mut teams_by_org = HashMap::new();
@@ -278,7 +278,15 @@ impl AppState {
         let Some(core) = self.core.clone() else {
             return;
         };
-        let (settings, page_size) = read_settings(&core);
+        self.apply_list_settings(read_list_settings(&core), cx);
+    }
+
+    /// Applies settings read by [`read_list_settings`] (possibly off the main thread).
+    pub fn apply_list_settings(
+        &mut self,
+        (settings, page_size): (ListSettings, i64),
+        cx: &mut Context<Self>,
+    ) {
         self.prs.settings = settings;
         if self.prs.global_page_size != Some(page_size) {
             self.prs.global_page_size = Some(page_size);
@@ -291,6 +299,30 @@ impl AppState {
             }
         }
         self.sync_badges(cx);
+    }
+
+    /// Settings > Tracking changed what the lists read. `settings`, when given, replaces
+    /// the list settings (flag rules, priorities, teams) so Flagged, Reviews and the badges
+    /// follow at once. The `stale` lists were fetched under the old settings (disabled
+    /// teams and excluded repositories apply when a list is fetched): any fetch in flight
+    /// is dropped and the next visit fetches again.
+    pub fn tracking_changed(
+        &mut self,
+        settings: Option<(ListSettings, i64)>,
+        stale: &[ListKey],
+        cx: &mut Context<Self>,
+    ) {
+        for key in stale {
+            self.invalidate(key.task_key());
+            let list = self.prs.list_mut(*key);
+            list.loading = false;
+            list.last_fetched = None;
+        }
+        match settings {
+            Some(settings) => self.apply_list_settings(settings, cx),
+            None if !stale.is_empty() => cx.notify(),
+            None => {}
+        }
     }
 
     fn sync_badges(&mut self, cx: &mut Context<Self>) {

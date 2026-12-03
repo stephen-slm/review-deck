@@ -8,8 +8,7 @@ Generated from `frontend/src` on 2026-12-03 (live routes only: `/my-prs`,
 `/review-requests`, `/flagged`, `/global-settings`, `/pr/:nodeId`,
 `/onboarding`). Completed the same day, when the Go, Wails and React code was removed.
 
-Legend: `[x]` done in core and UI. `[n/a]` has no caller on a live React route (see
-"Unreachable in React").
+Legend: `[x]` done.
 
 Paths are relative to `native/src`, and core paths are in brackets.
 
@@ -30,9 +29,9 @@ Paths are relative to `native/src`, and core paths are in brackets.
 | [x] | PullRequestService.GetFileContent | detail/view.rs `fetch_content` (context expansion), detail/tour_snippet.rs |
 | [x] | PullRequestService.GetFilesSinceCommit | detail/view.rs `load_since_files` |
 | [x] | PullRequestService.GetMyPRsAllReposPage | prs.rs `ListKey::fetch` |
-| [n/a] | PullRequestService.GetMyPRsPage | per-org store action with no live caller; prs.rs uses the all-repos form |
+| [x] | PullRequestService.GetMyPRsPage | core `get_my_prs_page` (per org, with exclusions); the lists show the same PRs through the all-repos search |
 | [x] | PullRequestService.GetMyRecentMergedAllReposPage | prs.rs `ListKey::fetch` (14 days) |
-| [n/a] | PullRequestService.GetMyRecentMergedPage | as GetMyPRsPage |
+| [x] | PullRequestService.GetMyRecentMergedPage | core `get_my_recent_merged_page` (per org, with exclusions); the lists show the same PRs through the all-repos search |
 | [x] | PullRequestService.GetOrgMembers | detail/assign.rs reviewer picker |
 | [x] | PullRequestService.GetPRCheckRuns | detail/view.rs `load_checks` |
 | [x] | PullRequestService.GetPRComments | detail/view.rs `load_comments` |
@@ -40,12 +39,12 @@ Paths are relative to `native/src`, and core paths are in brackets.
 | [x] | PullRequestService.GetPRFiles | detail/view.rs `load_files` |
 | [x] | PullRequestService.GetRepoLabels | detail/assign.rs, after the cached labels |
 | [x] | PullRequestService.GetReviewRequestsAllReposPage | prs.rs `ListKey::fetch` (direct and team) |
-| [n/a] | PullRequestService.GetReviewRequestsPage | as GetMyPRsPage |
+| [x] | PullRequestService.GetReviewRequestsPage | core `get_review_requests_page` (per org, with exclusions); the lists show the same PRs through the all-repos search |
 | [x] | PullRequestService.GetReviewedByMeAllReposPage | prs.rs `ListKey::fetch` |
-| [n/a] | PullRequestService.GetReviewedByMePage | as GetMyPRsPage |
+| [x] | PullRequestService.GetReviewedByMePage | core `get_reviewed_by_me_page` (per org, with exclusions); the lists show the same PRs through the all-repos search |
 | [x] | PullRequestService.GetSinglePR | detail/view.rs `start_refresh` |
 | [x] | PullRequestService.GetSinglePRByNodeID | detail/view.rs `start_refresh` (first load) |
-| [n/a] | PullRequestService.GetTeamReviewRequestsPage | as GetMyPRsPage |
+| [x] | PullRequestService.GetTeamReviewRequestsPage | core `get_team_review_requests_page` (per org, with exclusions); the lists show the same PRs through the all-repos search |
 | [x] | PullRequestService.MarkReadyForReview | detail/rail.rs, palette.rs → detail/actions.rs |
 | [x] | PullRequestService.MergePR | detail/actions.rs `merge`, prs.rs (list rows) |
 | [x] | PullRequestService.RemoveLabels | detail/assign.rs label picker |
@@ -54,26 +53,26 @@ Paths are relative to `native/src`, and core paths are in brackets.
 | [x] | PullRequestService.RequestReviews | detail/assign.rs |
 | [x] | PullRequestService.ResolveThread | detail/threads.rs (optimistic, rolled back on error) |
 | [x] | PullRequestService.SubmitBatchReview | detail/composer.rs, detail/pending_review.rs |
-| [n/a] | PullRequestService.SyncTeamsForOrg | only in unrouted SettingsPage.tsx |
+| [x] | PullRequestService.SyncTeamsForOrg | views/settings/tracking.rs (add org, Sync) |
 | [x] | PullRequestService.UnresolveThread | detail/threads.rs |
 | [x] | PullRequestService.UpdatePRComment | detail/ai_panels.rs (update posted tour) |
 | [x] | RepoService.AddRepo | palette.rs |
 | [x] | RepoService.GetTrackedRepos | detail/view.rs (local clone lookup) |
-| [n/a] | RepoService.RemoveRepo | only in unrouted SettingsPage.tsx |
-| [n/a] | SettingsService.AddExcludedRepo | only in unrouted SettingsPage.tsx |
-| [n/a] | SettingsService.AddReviewPriority | only in unrouted SettingsPage.tsx |
-| [n/a] | SettingsService.AddTrackedOrg | only in unrouted SettingsPage.tsx |
+| [x] | RepoService.RemoveRepo | views/settings/tracking.rs Tracked repositories |
+| [x] | SettingsService.AddExcludedRepo | views/settings/tracking.rs [applied to every all-repos and poller search] |
+| [x] | SettingsService.AddReviewPriority | views/settings/tracking.rs Priority reviewers |
+| [x] | SettingsService.AddTrackedOrg | views/settings/tracking.rs Organizations |
 | [x] | SettingsService.GetCachedRepoLabels | detail/assign.rs |
-| [n/a] | SettingsService.GetExcludedRepos | only in unrouted SettingsPage.tsx (core still applies them to searches) |
+| [x] | SettingsService.GetExcludedRepos | views/settings/tracking.rs [services/settings.rs `excluded_repos_for_tracked_orgs`] |
 | [x] | SettingsService.GetReviewPriorities | prs.rs, detail/view.rs |
 | [x] | SettingsService.GetSetting / SetSetting (all keys) | preferences.rs, views/settings.rs typed setters, views/my_prs.rs, detail/viewed.rs, detail/findings.rs |
 | [x] | SettingsService.GetTrackedOrgs | prs.rs, detail/assign.rs |
 | [x] | SettingsService.GetTrackedTeams | prs.rs |
-| [n/a] | SettingsService.RemoveExcludedRepo | only in unrouted SettingsPage.tsx |
-| [n/a] | SettingsService.RemoveReviewPriority | only in unrouted SettingsPage.tsx |
-| [n/a] | SettingsService.RemoveTrackedOrg | only in unrouted SettingsPage.tsx |
-| [n/a] | SettingsService.SetTeamEnabled | only in unrouted SettingsPage.tsx |
-| [n/a] | SettingsService.UpdateReviewPriorityOrder | only in unrouted SettingsPage.tsx |
+| [x] | SettingsService.RemoveExcludedRepo | views/settings/tracking.rs |
+| [x] | SettingsService.RemoveReviewPriority | views/settings/tracking.rs |
+| [x] | SettingsService.RemoveTrackedOrg | views/settings/tracking.rs |
+| [x] | SettingsService.SetTeamEnabled | views/settings/tracking.rs Teams |
+| [x] | SettingsService.UpdateReviewPriorityOrder | views/settings/tracking.rs (move up/down) |
 | [x] | WorkspaceService.AppendCodeTourToDescription | detail/ai_panels.rs |
 | [x] | WorkspaceService.ApplyPRDescription | detail/ai_panels.rs (Apply, Apply keeping current) |
 | [x] | WorkspaceService.ApplyPRTitle | detail/ai_panels.rs |
@@ -146,14 +145,11 @@ Component-local keys (Enter to submit, Escape to cancel in comment boxes,
 request-changes dialog, settings inputs, onboarding) are covered by the
 component that owns them.
 
-## Unreachable in React
+## Tracking settings
 
-`pages/SettingsPage.tsx` is not routed: `/settings` redirects to `/global-settings`
-(`App.tsx`). So org tracking, team sync and toggles, review priorities, excluded repos,
-repo removal and flag-rule editing had no UI in the shipped app. The core keeps all of
-them (`services/settings.rs`, `services/repos.rs`, `services/flags.rs`), and the native
-app applies stored values exactly as Go did. An existing database keeps working. The
-per-org `Get*Page` store actions had no caller either; the pages use the all-repos forms.
+React's unrouted `pages/SettingsPage.tsx` managed orgs, teams, priorities, excluded repos,
+repo removal and flag rules (`/settings` redirected to `/global-settings`). The native app
+has them in Settings → Tracking (key 4, `views/settings/tracking.rs`).
 
 ## Deliberate deviations
 
@@ -182,6 +178,9 @@ the detail tabs, the structured AI review and dropping AI events for another PR 
   PR's result.
 - **SetPollInterval also saves the interval**, so it survives a restart.
 - **Context expansion reads the head commit**, falling back to the branch name.
+- **Excluded repositories apply to all-repos searches.** Go applied them only to the
+  per-org searches, which no live page used. Native adds `-repo:` qualifiers to every list
+  and poller search, so the setting has an effect.
 - **General comment box** in Conversation posts a PR comment (`AddPRComment`), which React
   only used for the code tour.
 

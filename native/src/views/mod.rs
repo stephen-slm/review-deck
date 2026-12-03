@@ -15,6 +15,8 @@ pub mod table;
 #[cfg(test)]
 mod table_tests;
 pub mod token_form;
+#[cfg(test)]
+mod tracking_tests;
 
 use gpui::{Div, FontWeight, Hsla, SharedString, div, prelude::*, px};
 use gpui_component::Icon;

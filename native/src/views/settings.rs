@@ -1,6 +1,7 @@
 //! Global settings, as `frontend/src/pages/GlobalSettingsPage.tsx`: General (account,
 //! appearance, notifications, pull requests, size thresholds), AI (prompts, review
-//! timeout, Codex profile) and Advanced (cache, refresh and poll intervals).
+//! timeout, Codex profile), Advanced (cache, refresh and poll intervals) and Tracking
+//! (orgs, teams, priorities, repositories and flag rules; see [`tracking`]).
 //!
 //! Values load when the screen opens and each change is stored at once, as the web
 //! page's `onChange` handlers did. The AI review timeout is stored on blur or Enter.
@@ -28,6 +29,9 @@ use crate::ui::pr_size::badge_colors;
 use crate::views::token_form::TokenForm;
 use crate::views::{TEXT_2XL, TEXT_SM, TEXT_XS, card, code, help, row_label, section_header};
 
+mod tracking;
+pub use tracking::{OrgTracking, PriorityKind, Tracking, TrackingSettings};
+
 const KEY_CONTEXT: &str = "Settings";
 const SCROLL_STEP: f32 = 150.;
 
@@ -39,12 +43,13 @@ actions!(
         GeneralTab,
         AiTab,
         AdvancedTab,
+        TrackingTab,
         ScrollDown,
         ScrollUp
     ]
 );
 
-/// The page's vim keys: `h`/`l` and `1`-`3` switch tabs, `j`/`k` and `J`/`K` scroll.
+/// The page's vim keys: `h`/`l` and `1`-`4` switch tabs, `j`/`k` and `J`/`K` scroll.
 pub fn bind_keys(cx: &mut App) {
     let context = Some("Settings && !Input");
     cx.bind_keys([
@@ -53,6 +58,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("1", GeneralTab, context),
         KeyBinding::new("2", AiTab, context),
         KeyBinding::new("3", AdvancedTab, context),
+        KeyBinding::new("4", TrackingTab, context),
         KeyBinding::new("j", ScrollDown, context),
         KeyBinding::new("k", ScrollUp, context),
         KeyBinding::new("shift-j", ScrollDown, context),
@@ -65,16 +71,18 @@ pub enum SettingsTab {
     General,
     Ai,
     Advanced,
+    Tracking,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 3] = [Self::General, Self::Ai, Self::Advanced];
+    pub const ALL: [Self; 4] = [Self::General, Self::Ai, Self::Advanced, Self::Tracking];
 
     fn label(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Ai => "AI",
             Self::Advanced => "Advanced",
+            Self::Tracking => "Tracking",
         }
     }
 
@@ -83,6 +91,7 @@ impl SettingsTab {
             Self::General => AppIcon::Settings2.path(),
             Self::Ai => AppIcon::Sparkles.path(),
             Self::Advanced => AppIcon::Timer.path(),
+            Self::Tracking => AppIcon::Users.path(),
         }
     }
 
@@ -301,6 +310,7 @@ pub struct SettingsView {
     scroll: ScrollHandle,
     tab: SettingsTab,
     token_form: Entity<TokenForm>,
+    tracking: Entity<TrackingSettings>,
     reviews_just_me: bool,
     thresholds: PrSizeThresholds,
     numbers: Vec<NumberField>,
@@ -414,6 +424,7 @@ impl SettingsView {
         }));
 
         let token_form = cx.new(|cx| TokenForm::new(state.clone(), false, window, cx));
+        let tracking = cx.new(|cx| TrackingSettings::new(state.clone(), window, cx));
         subscriptions.push(cx.observe(&state, |_, _, cx| cx.notify()));
 
         Self {
@@ -422,6 +433,7 @@ impl SettingsView {
             scroll: ScrollHandle::new(),
             tab: SettingsTab::General,
             token_form,
+            tracking,
             reviews_just_me,
             thresholds,
             numbers,
@@ -443,6 +455,10 @@ impl SettingsView {
 
     pub fn token_form(&self) -> &Entity<TokenForm> {
         &self.token_form
+    }
+
+    pub fn tracking(&self) -> &Entity<TrackingSettings> {
+        &self.tracking
     }
 
     pub fn number_input(&self, setting: NumberSetting) -> Option<&Entity<InputState>> {
@@ -1480,6 +1496,7 @@ impl Render for SettingsView {
             ],
             SettingsTab::Ai => self.render_ai(p, cx),
             SettingsTab::Advanced => vec![self.render_advanced(p).into_any_element()],
+            SettingsTab::Tracking => vec![self.tracking.clone().into_any_element()],
         };
         div()
             .id("settings-scroll")
@@ -1494,6 +1511,9 @@ impl Render for SettingsView {
             .on_action(cx.listener(|this, _: &AiTab, _, cx| this.set_tab(SettingsTab::Ai, cx)))
             .on_action(
                 cx.listener(|this, _: &AdvancedTab, _, cx| this.set_tab(SettingsTab::Advanced, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &TrackingTab, _, cx| this.set_tab(SettingsTab::Tracking, cx)),
             )
             .on_action(cx.listener(|this, _: &ScrollDown, _, cx| this.scroll_by(SCROLL_STEP, cx)))
             .on_action(cx.listener(|this, _: &ScrollUp, _, cx| this.scroll_by(-SCROLL_STEP, cx)))

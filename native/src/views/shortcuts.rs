@@ -93,7 +93,7 @@ pub const DETAIL_HINTS: &[Hint] = &[
 pub const SETTINGS_HINTS: &[Hint] = &[
     hint("j/k", "scroll page"),
     hint("h/l", "prev/next tab"),
-    hint("1-3", "switch settings tab"),
+    hint("1-4", "switch settings tab"),
 ];
 
 /// `getHintGroupsForPath`. Flagged and onboarding matched no page and show only the global
@@ -321,7 +321,7 @@ mod tests {
         assert_eq!(REVIEW_REQUEST_HINTS, [hint("x", "hide review request")]);
         assert_eq!(
             SETTINGS_HINTS.iter().map(|h| h.keys).collect::<Vec<_>>(),
-            ["j/k", "h/l", "1-3"]
+            ["j/k", "h/l", "1-4"]
         );
     }
 }

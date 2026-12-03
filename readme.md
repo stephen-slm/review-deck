@@ -72,6 +72,8 @@ Uses the [Codex CLI](https://developers.openai.com/codex/cli/) and the
 - **Themes**: System, Light, Nord, Ayu.
 - **Settings**: GitHub authentication, appearance, notifications, PR filters
   and size thresholds, AI prompts, Codex CLI, cache and refresh intervals.
+  The Tracking tab manages orgs, teams, priority reviewers, excluded
+  repositories, tracked repositories and flag rules.
 - **Debug panel** (`` ` ``): GitHub client requests and timings.
 
 ## Keyboard
