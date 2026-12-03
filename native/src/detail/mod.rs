@@ -2,6 +2,8 @@
 
 mod actions;
 pub mod assign;
+pub mod composer;
+pub mod conversation;
 #[cfg(test)]
 mod detail_tests;
 pub mod diff_model;
@@ -9,9 +11,13 @@ pub mod diff_pane;
 pub mod file_tree;
 mod header;
 mod layout;
+pub mod pending_review;
 pub mod presentation;
 pub mod rail;
+#[cfg(test)]
+mod review_tests;
 pub mod search;
+pub mod threads;
 pub mod view;
 pub mod viewed;
 
@@ -22,4 +28,5 @@ pub fn bind_keys(cx: &mut gpui::App) {
     file_tree::bind_keys(cx);
     assign::bind_keys(cx);
     view::bind_keys(cx);
+    threads::bind_keys(cx);
 }

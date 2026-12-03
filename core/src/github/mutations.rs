@@ -57,8 +57,28 @@ pub enum MergeMethod {
 #[serde(default)]
 pub struct DraftThread {
     pub path: String,
+    /// The last line of the commented range.
     pub line: i64,
     pub body: String,
+    /// `LEFT` (the base) or `RIGHT` (the head); empty means `RIGHT`, as Go always sent.
+    pub side: String,
+    /// The first line of a multi-line range on the same side; 0 for a single line.
+    pub start_line: i64,
+}
+
+impl DraftThread {
+    /// The `DraftPullRequestReviewThread` input: Go's shape for a single right-side line,
+    /// plus `startLine`/`startSide` for a range.
+    fn input(&self) -> Value {
+        let side = if self.side == "LEFT" { "LEFT" } else { "RIGHT" };
+        let mut input =
+            json!({ "body": self.body, "path": self.path, "line": self.line, "side": side });
+        if self.start_line > 0 && self.start_line < self.line {
+            input["startLine"] = json!(self.start_line);
+            input["startSide"] = json!(side);
+        }
+        input
+    }
 }
 
 /// Responses whose fields are never read: decoding only checks the shape.
@@ -168,7 +188,8 @@ impl Client {
     }
 
     /// Submit a review with inline comment threads in one call. `event` is `APPROVE`,
-    /// `REQUEST_CHANGES` or anything else for `COMMENT`. Threads go on the RIGHT side.
+    /// `REQUEST_CHANGES` or anything else for `COMMENT`. Threads go on the RIGHT side unless
+    /// they say otherwise.
     pub fn submit_batch_review(
         &self,
         pr_node_id: &str,
@@ -183,10 +204,7 @@ impl Client {
         };
         let mut input = review_input(pr_node_id, (!body.is_empty()).then_some(body), event);
         if !threads.is_empty() {
-            input["threads"] = threads
-                .iter()
-                .map(|t| json!({ "body": t.body, "path": t.path, "line": t.line, "side": "RIGHT" }))
-                .collect();
+            input["threads"] = threads.iter().map(DraftThread::input).collect();
         }
         self.mutate::<Ignored>(ADD_REVIEW, input)
             .wrap_err("submit batch review")
@@ -344,11 +362,32 @@ mod tests {
                             path: "a.go".into(),
                             line: 3,
                             body: "x".into(),
+                            ..Default::default()
                         }],
                     )
                 }),
                 json!({"pullRequestId": "PR_1", "event": "REQUEST_CHANGES",
                        "threads": [{"body": "x", "path": "a.go", "line": 3, "side": "RIGHT"}]}),
+            ),
+            (
+                "addPullRequestReview",
+                Box::new(|c| {
+                    c.submit_batch_review(
+                        "PR_1",
+                        "",
+                        "COMMENT",
+                        &[DraftThread {
+                            path: "a.go".into(),
+                            line: 9,
+                            body: "x".into(),
+                            side: "LEFT".into(),
+                            start_line: 7,
+                        }],
+                    )
+                }),
+                json!({"pullRequestId": "PR_1", "event": "COMMENT",
+                       "threads": [{"body": "x", "path": "a.go", "line": 9, "side": "LEFT",
+                                    "startLine": 7, "startSide": "LEFT"}]}),
             ),
             (
                 "addPullRequestReview",

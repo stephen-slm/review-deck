@@ -64,6 +64,9 @@ pub struct AppState {
     pub poll_notifications: Vec<Notification>,
     /// The PR lists behind My PRs, Reviews and Flagged (`prStore`).
     pub prs: crate::prs::PrStore,
+    /// Staged review comments per PR (`draftReviewStore`): they outlive the detail page for
+    /// the session, as the web store did.
+    pub drafts: crate::detail::pending_review::DraftReviews,
     generations: HashMap<SharedString, u64>,
     // The latest task per key; superseded ones are detached and their results ignored.
     tasks: HashMap<SharedString, Task<()>>,
@@ -89,6 +92,7 @@ impl AppState {
             last_poll: None,
             poll_notifications: Vec::new(),
             prs: crate::prs::PrStore::default(),
+            drafts: Default::default(),
             generations: HashMap::new(),
             tasks: HashMap::new(),
         }

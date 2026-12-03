@@ -161,11 +161,13 @@ fn run(name: &str, c: &Client) {
                     path: "a.go".into(),
                     line: 3,
                     body: "x".into(),
+                    ..Default::default()
                 },
                 DraftThread {
                     path: "b.go".into(),
                     line: 9,
                     body: "y".into(),
+                    ..Default::default()
                 },
             ],
         ),

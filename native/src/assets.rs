@@ -18,8 +18,14 @@ const FONTS: [&[u8]; 5] = [
 ];
 
 const APP_ICONS: [(&str, &[u8]); 41] = [
-    ("app-icons/reply.svg", include_bytes!("../assets/icons/reply.svg")),
-    ("app-icons/send.svg", include_bytes!("../assets/icons/send.svg")),
+    (
+        "app-icons/reply.svg",
+        include_bytes!("../assets/icons/reply.svg"),
+    ),
+    (
+        "app-icons/send.svg",
+        include_bytes!("../assets/icons/send.svg"),
+    ),
     (
         "app-icons/file-code.svg",
         include_bytes!("../assets/icons/file-code.svg"),

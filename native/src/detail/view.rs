@@ -23,11 +23,12 @@ use review_deck_core::github::models::{
     CheckRun, Label, PrComments, PrCommit, PrFile, PullRequest, Review, ReviewRequest,
 };
 use review_deck_core::services::flags::{self, FlagRule};
-use review_deck_core::services::{Core, PrSizeThresholds};
+use review_deck_core::services::{Core, PrSizeThresholds, ReviewTemplate};
 
 use super::assign::{LabelPicker, PickerEvent, ReviewerPicker};
 use super::diff_pane::{DiffPane, DiffPaneEvent};
 use super::file_tree::{FileTree, FileTreeEvent, TreeFile};
+use super::threads::ReviewUi;
 use super::viewed::{MemoryViewedStore, PrViewedStore, ViewedStore};
 use crate::activity::ActivityIndicator;
 use crate::state::AppState;
@@ -215,6 +216,10 @@ pub struct DetailSettings {
     pub thresholds: PrSizeThresholds,
     pub flag_rules: Vec<FlagRule>,
     pub filtered_review_users: Vec<String>,
+    /// "Filtered Comment Users": their comments and threads are hidden.
+    pub filtered_comment_users: Vec<String>,
+    /// The templates the comment boxes insert (`TemplateDropdown`).
+    pub review_templates: Vec<ReviewTemplate>,
     /// The first tracked org, whose members the reviewer picker lists.
     pub org: Option<String>,
     /// `source_base_path` is set, so files offer "Open in GoLand".
@@ -228,6 +233,8 @@ impl DetailSettings {
             thresholds: settings.pr_size_thresholds(),
             flag_rules: core.flags().load_rules(""),
             filtered_review_users: settings.filtered_review_users(),
+            filtered_comment_users: settings.filtered_comment_users(),
+            review_templates: settings.review_templates(),
             org: settings
                 .get_tracked_orgs()
                 .unwrap_or_default()
@@ -280,8 +287,10 @@ pub struct PrDetail {
     pub(super) checks: Loaded<Vec<CheckRun>>,
     pub(super) commits: Loaded<Vec<PrCommit>>,
     pub(super) files: Loaded<Vec<PrFile>>,
-    /// Raw comments and review threads, for the conversation and inline threads (Task 14b).
+    /// Raw comments and review threads, for the conversation and inline threads.
     pub(super) comments: Loaded<PrComments>,
+    /// Threads, the comment composer, the pending review and the conversation's UI state.
+    pub(super) review: ReviewUi,
     since_last_review: bool,
     since_files: Option<Vec<PrFile>>,
     /// The files last handed to the tree and diff, so unchanged refreshes skip re-highlighting.
@@ -370,7 +379,9 @@ impl PrDetail {
                     this.pane.read(cx).focus_handle(cx).focus(window);
                 }
             }),
-            cx.subscribe(&pane, |this, _, event, cx| this.on_pane_event(event, cx)),
+            cx.subscribe_in(&pane, window, |this, _, event, window, cx| {
+                this.on_pane_event(event, window, cx)
+            }),
             cx.subscribe_in(&reviewer_picker, window, Self::on_picker_event),
             cx.subscribe_in(&label_picker, window, Self::on_picker_event),
         ];
@@ -398,6 +409,7 @@ impl PrDetail {
             commits: Loaded::default(),
             files: Loaded::default(),
             comments: Loaded::default(),
+            review: ReviewUi::new(window, cx),
             since_last_review: false,
             since_files: None,
             shown_files: None,
@@ -856,6 +868,13 @@ impl PrDetail {
             |this, result, _| this.commits.finish(result),
             cx,
         );
+        self.load_comments(cx);
+    }
+
+    /// `GetPRComments`, after a load or any comment mutation (`refreshComments`). The threads
+    /// in the diff are rebuilt once the comments land.
+    pub(super) fn load_comments(&mut self, cx: &mut Context<Self>) {
+        let id = self.node_id.clone();
         self.comments.start();
         self.spawn_load(
             Load::Comments,
@@ -864,9 +883,18 @@ impl PrDetail {
                     .get_pr_comments(&id)
                     .map_err(|e| e.to_string())
             },
-            |this, result, _| this.comments.finish(result),
+            |this, result, cx| {
+                this.comments.finish(result);
+                this.on_comments_loaded(cx);
+            },
             cx,
         );
+    }
+
+    /// Drops any comments request in flight, so it cannot undo an optimistic change.
+    pub(super) fn supersede_comments(&mut self) {
+        *self.generations.entry(Load::Comments).or_default() += 1;
+        self.comments.loading = false;
     }
 
     /// The PR's changed files; with "since last review" on, that comparison too.
@@ -962,7 +990,12 @@ impl PrDetail {
         self.shown_files = Some(active);
     }
 
-    fn on_pane_event(&mut self, event: &DiffPaneEvent, cx: &mut Context<Self>) {
+    fn on_pane_event(
+        &mut self,
+        event: &DiffPaneEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match event {
             DiffPaneEvent::ExpandContext { path, .. } => self.fetch_content(path.clone(), cx),
             DiffPaneEvent::ViewedChanged { path, viewed } => self
@@ -972,8 +1005,12 @@ impl PrDetail {
                 self.tree.update(cx, |tree, cx| tree.reveal(path, cx))
             }
             DiffPaneEvent::SinceLastReviewToggled(on) => self.set_since_last_review(*on, cx),
-            // Task 14b opens the comment composer for the selected lines.
-            DiffPaneEvent::LineSelected { .. } => {}
+            DiffPaneEvent::LineSelected {
+                path,
+                side,
+                start_line,
+                end_line,
+            } => self.open_composer(path.clone(), *side, *start_line, *end_line, window, cx),
         }
     }
 
@@ -1158,6 +1195,7 @@ impl PrDetail {
                     .map(|run| run.details_url.clone())
                     .collect(),
             ),
+            Section::Conversation => self.conversation_urls(),
             Section::Commits => Some(
                 self.commits
                     .value
@@ -1185,6 +1223,9 @@ impl PrDetail {
             None => last,
             Some(row) => row.saturating_add_signed(delta).min(last),
         });
+        if self.section == Section::Conversation {
+            self.scroll_conversation_to_selection();
+        }
         cx.notify();
     }
 
@@ -1514,6 +1555,7 @@ impl Render for PrDetail {
                 cx.listener(|this, _, _, _| this.dismissed = None),
             );
         let root = self.render_actions(root, cx);
+        let root = self.render_review_actions(root, cx);
         self.render_body(root, window, cx)
     }
 }

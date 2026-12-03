@@ -53,9 +53,18 @@ impl PrDetail {
                             .border_color(p.border_subtle)
                             .child(self.tree.clone()),
                     )
-                    .child(div().flex_1().min_w_0().h_full().child(self.pane.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .children(self.render_pending_review_bar(p, cx))
+                            .child(div().flex_1().min_h_0().child(self.pane.clone())),
+                    )
                     .into_any_element(),
-                CentreTab::Conversation => self.render_conversation(p, cx),
+                CentreTab::Conversation => self.render_conversation(p, window, cx),
             });
         root.child(centre)
             .child(self.render_rail(&pr, cx))
@@ -291,11 +300,7 @@ impl PrDetail {
 
     fn render_centre_tabs(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         let files = self.files.value.as_ref().map(Vec::len);
-        let comments = self
-            .comments
-            .value
-            .as_ref()
-            .map(|c| c.issue_comments.len() + c.review_threads.len());
+        let comments = self.conversation_count();
         let tab = |id: &'static str,
                    glyph: SharedString,
                    label: &'static str,
@@ -362,83 +367,5 @@ impl PrDetail {
                 "3",
                 CentreTab::Conversation,
             ))
-    }
-
-    /// General comments, oldest first. Task 14b replaces this with the full conversation:
-    /// the activity timeline, review threads, replies and the comment composer.
-    fn render_conversation(&self, p: Palette, _: &mut Context<Self>) -> AnyElement {
-        let body =
-            match (&self.comments.value, &self.comments.error) {
-                (None, Some(error)) => div()
-                    .text_size(px(TEXT_SM))
-                    .text_color(p.deleted)
-                    .child(error.clone()),
-                (None, None) => crate::ui::loading_rows(4, p.raised),
-                (Some(comments), _) => {
-                    let now = Utc::now();
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .when(comments.issue_comments.is_empty(), |el| {
-                            el.child(
-                                div()
-                                    .text_size(px(TEXT_SM))
-                                    .text_color(p.muted)
-                                    .child("No comments yet."),
-                            )
-                        })
-                        .children(comments.issue_comments.iter().map(|comment| {
-                            card(p)
-                                .py_2()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(user_avatar(
-                                            &comment.author_avatar,
-                                            &comment.author,
-                                            20.,
-                                            p,
-                                        ))
-                                        .child(
-                                            div()
-                                                .text_size(px(TEXT_SM))
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .child(comment.author.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(TEXT_XS))
-                                                .text_color(p.muted)
-                                                .child(time_ago(*comment.created_at, now)),
-                                        ),
-                                )
-                                .child(div().text_size(px(TEXT_SM)).child(comment.body.clone()))
-                        }))
-                        .when(!comments.review_threads.is_empty(), |el| {
-                            el.child(div().text_size(px(TEXT_XS)).text_color(p.muted).child(
-                                format!(
-                                    "{} review threads on the files",
-                                    comments.review_threads.len()
-                                ),
-                            ))
-                        })
-                }
-            };
-        div()
-            .id("detail-conversation")
-            .debug_selector(|| "detail-conversation".into())
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.conversation_scroll)
-            .p_4()
-            .child(body)
-            .into_any_element()
     }
 }

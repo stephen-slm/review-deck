@@ -20,15 +20,15 @@ use crate::state::AppState;
 use crate::ui::toast::ToastKind;
 
 const VIEWER: &str = r#"{"data":{"viewer":{"login":"octocat","name":"Mona","avatarUrl":""}}}"#;
-const NODE: &str = "PR_1";
+pub(super) const NODE: &str = "PR_1";
 
-struct Harness {
+pub(super) struct Harness {
     _dir: TempDir,
-    core: Arc<Core>,
-    fake: FakeTransport,
+    pub(super) core: Arc<Core>,
+    pub(super) fake: FakeTransport,
 }
 
-fn pr_node(title: &str, head: &str) -> Value {
+pub(super) fn pr_node(title: &str, head: &str) -> Value {
     json!({
         "id": NODE,
         "number": 7,
@@ -63,7 +63,7 @@ fn set_pr(fake: &FakeTransport, title: &str, head: &str) {
     set_pr_node(fake, pr_node(title, head));
 }
 
-fn set_pr_node(fake: &FakeTransport, node: Value) {
+pub(super) fn set_pr_node(fake: &FakeTransport, node: Value) {
     fake.on_graphql(
         "pullRequest(number: $number)",
         &json!({"data": {"repository": {"pullRequest": node}}}).to_string(),
@@ -74,7 +74,7 @@ fn set_pr_node(fake: &FakeTransport, node: Value) {
     );
 }
 
-fn harness() -> Harness {
+pub(super) fn harness() -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let fake = FakeTransport::new();
     let transport = fake.clone();
@@ -143,7 +143,7 @@ fn harness() -> Harness {
     }
 }
 
-fn open<'a>(
+pub(super) fn open<'a>(
     harness: &Harness,
     cx: &'a mut TestAppContext,
 ) -> (Entity<Root>, &'a mut VisualTestContext) {
@@ -163,7 +163,7 @@ fn open<'a>(
     (root, cx)
 }
 
-fn state(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<AppState> {
+pub(super) fn state(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<AppState> {
     cx.update(|_, cx| root.read(cx).state().clone())
 }
 
@@ -190,7 +190,7 @@ fn detail(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<PrDetail> {
     })
 }
 
-fn open_detail<'a>(
+pub(super) fn open_detail<'a>(
     harness: &Harness,
     cx: &'a mut TestAppContext,
 ) -> (Entity<Root>, Entity<PrDetail>, &'a mut VisualTestContext) {
@@ -200,7 +200,7 @@ fn open_detail<'a>(
     (root, view, cx)
 }
 
-fn click(cx: &mut VisualTestContext, selector: &'static str) {
+pub(super) fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let bounds = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is not rendered"));
@@ -208,7 +208,7 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
     cx.run_until_parked();
 }
 
-fn calls(harness: &Harness, pattern: &str) -> Vec<Value> {
+pub(super) fn calls(harness: &Harness, pattern: &str) -> Vec<Value> {
     harness
         .fake
         .graphql_calls()
@@ -218,7 +218,7 @@ fn calls(harness: &Harness, pattern: &str) -> Vec<Value> {
         .collect()
 }
 
-fn toasts(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<(String, ToastKind)> {
+pub(super) fn toasts(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<(String, ToastKind)> {
     let state = state(root, cx);
     cx.update(|_, cx| {
         state
