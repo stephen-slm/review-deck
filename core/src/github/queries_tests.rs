@@ -39,6 +39,7 @@ fn search_retry_matches_go() {
                 "previous-page",
                 false,
                 false,
+                &[],
             )
         }),
         ("poller", |c| {
@@ -185,6 +186,7 @@ fn get_review_requests_multi_repo_page_matches_go() {
                 "next-page",
                 true,
                 direct_only,
+                &[],
             )
             .unwrap();
         let variables = fake.graphql_calls()[0].variables.clone().unwrap();

@@ -127,22 +127,22 @@ fn run(name: &str, c: &Client) {
             .get_reviewed_by_user_for_repo_page("o", "r", "me", since, 4, "", false)
             .map(drop),
         "get_my_open_prs_multi_repo_page" => c
-            .get_my_open_prs_multi_repo_page(&repos, "me", 10, "", true)
+            .get_my_open_prs_multi_repo_page(&repos, "me", 10, "", true, &[])
             .map(drop),
         "get_my_open_prs_multi_repo_page_unscoped" => c
-            .get_my_open_prs_multi_repo_page(&[], "me", 10, "", false)
+            .get_my_open_prs_multi_repo_page(&[], "me", 10, "", false, &[])
             .map(drop),
         "get_my_recent_merged_prs_multi_repo_page" => c
-            .get_my_recent_merged_prs_multi_repo_page(&repos, "me", since_date, 10, "", false)
+            .get_my_recent_merged_prs_multi_repo_page(&repos, "me", since_date, 10, "", false, &[])
             .map(drop),
         "get_review_requests_multi_repo_page" => c
-            .get_review_requests_multi_repo_page(&repos, "me", since, 10, "", false, false)
+            .get_review_requests_multi_repo_page(&repos, "me", since, 10, "", false, false, &[])
             .map(drop),
         "get_review_requests_multi_repo_page_direct" => c
-            .get_review_requests_multi_repo_page(&repos, "me", None, 10, "", true, true)
+            .get_review_requests_multi_repo_page(&repos, "me", None, 10, "", true, true, &[])
             .map(drop),
         "get_reviewed_by_user_multi_repo_page" => c
-            .get_reviewed_by_user_multi_repo_page(&repos, "me", since, 10, "", false)
+            .get_reviewed_by_user_multi_repo_page(&repos, "me", since, 10, "", false, &[])
             .map(drop),
 
         "merge_pr" => c.merge_pr("PR_1", MergeMethod::Squash),

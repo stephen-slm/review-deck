@@ -42,6 +42,11 @@ impl<'a> PullRequestService<'a> {
         self.settings().excluded_repos_for_org(org)
     }
 
+    /// Every tracked org's exclusions, for the all-repos searches.
+    fn all_excluded(&self) -> Vec<String> {
+        self.settings().excluded_repos_for_tracked_orgs()
+    }
+
     fn client(&self) -> Result<Client> {
         self.shared.require_client()
     }
@@ -295,7 +300,14 @@ impl<'a> PullRequestService<'a> {
     pub fn get_my_prs_all_repos_page(&self, page_size: i64, cursor: &str) -> Result<PrPage> {
         let (client, login) = self.viewer()?;
         let page = client
-            .get_my_open_prs_multi_repo_page(&[], &login, page_size, cursor, self.filter_bots())
+            .get_my_open_prs_multi_repo_page(
+                &[],
+                &login,
+                page_size,
+                cursor,
+                self.filter_bots(),
+                &self.all_excluded(),
+            )
             .wrap_err("fetch my PRs (all repos)")?;
         Ok(self.cache_page(page))
     }
@@ -315,6 +327,7 @@ impl<'a> PullRequestService<'a> {
                 page_size,
                 cursor,
                 self.filter_bots(),
+                &self.all_excluded(),
             )
             .wrap_err("fetch merged PRs (all repos)")?;
         Ok(self.cache_page(page))
@@ -337,6 +350,7 @@ impl<'a> PullRequestService<'a> {
                 cursor,
                 self.filter_bots(),
                 direct_only,
+                &self.all_excluded(),
             )
             .wrap_err("fetch review requests (all repos)")?;
         self.filter_disabled_team_prs(&mut page, &login);
@@ -357,6 +371,7 @@ impl<'a> PullRequestService<'a> {
                 page_size,
                 cursor,
                 self.filter_bots(),
+                &self.all_excluded(),
             )
             .wrap_err("fetch reviewed PRs (all repos)")?;
         Ok(self.cache_page(page))
@@ -758,6 +773,45 @@ mod tests {
 
     fn bots() -> &'static str {
         " -author:app/dependabot"
+    }
+
+    #[test]
+    fn all_repos_searches_exclude_every_tracked_orgs_repos() {
+        let fake = FakeTransport::new();
+        let core = logged_in(&fake);
+        fake.on_graphql("search(", &search_response(vec![]));
+        let prs = core.pull_requests();
+        let run = || {
+            prs.get_my_prs_all_repos_page(10, "").unwrap();
+            prs.get_my_recent_merged_all_repos_page(14, 10, "").unwrap();
+            prs.get_review_requests_all_repos_page(10, "", false)
+                .unwrap();
+            prs.get_review_requests_all_repos_page(10, "", true)
+                .unwrap();
+            prs.get_reviewed_by_me_all_repos_page(10, "").unwrap();
+        };
+        run();
+        let before = search_queries(&fake);
+        assert_eq!(before.len(), 5);
+        assert!(before.iter().all(|q| !q.contains("-repo:")), "{before:?}");
+
+        let settings = core.settings();
+        for org in ["acme", "globex"] {
+            settings.add_tracked_org(org).unwrap();
+        }
+        settings.add_excluded_repo("acme", "legacy").unwrap();
+        settings.add_excluded_repo("globex", "sandbox").unwrap();
+        // An untracked org's exclusions do not apply.
+        settings.add_excluded_repo("initech", "tps").unwrap();
+        run();
+        let after = &search_queries(&fake)[5..];
+        for (old, new) in before.iter().zip(after) {
+            assert_eq!(
+                new,
+                &format!("{old} -repo:acme/legacy -repo:globex/sandbox"),
+                "the qualifiers are appended to the unchanged query"
+            );
+        }
     }
 
     #[test]

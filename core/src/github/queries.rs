@@ -1201,6 +1201,9 @@ impl Client {
     }
 
     // ---- Multi-repo paginated variants (used by "All Repos" mode) ----
+    //
+    // `excluded_repos` (`owner/name`) become `-repo:` qualifiers; empty leaves the query
+    // as Go built it.
 
     pub fn get_my_open_prs_multi_repo_page(
         &self,
@@ -1209,6 +1212,7 @@ impl Client {
         page_size: i64,
         cursor: &str,
         filter_bots: bool,
+        excluded_repos: &[String],
     ) -> Result<PrPage> {
         let q = build_query(
             &format!(
@@ -1216,7 +1220,7 @@ impl Client {
                 build_repo_scope(repos)
             ),
             filter_bots,
-            &[],
+            excluded_repos,
         );
         self.search_prs_page(&q, page_size, cursor)
     }
@@ -1229,6 +1233,7 @@ impl Client {
         page_size: i64,
         cursor: &str,
         filter_bots: bool,
+        excluded_repos: &[String],
     ) -> Result<PrPage> {
         let q = build_query(
             &format!(
@@ -1237,7 +1242,7 @@ impl Client {
                 build_repo_scope(repos)
             ),
             filter_bots,
-            &[],
+            excluded_repos,
         );
         self.search_prs_page(&q, page_size, cursor)
     }
@@ -1253,6 +1258,7 @@ impl Client {
         cursor: &str,
         filter_bots: bool,
         direct_only: bool,
+        excluded_repos: &[String],
     ) -> Result<PrPage> {
         let reviewer = if direct_only {
             "user-review-requested:@me".to_string()
@@ -1264,7 +1270,11 @@ impl Client {
             build_repo_scope(repos),
             updated_since(since)
         );
-        self.search_prs_page(&build_query(&q, filter_bots, &[]), page_size, cursor)
+        self.search_prs_page(
+            &build_query(&q, filter_bots, excluded_repos),
+            page_size,
+            cursor,
+        )
     }
 
     pub fn get_reviewed_by_user_multi_repo_page(
@@ -1275,13 +1285,18 @@ impl Client {
         page_size: i64,
         cursor: &str,
         filter_bots: bool,
+        excluded_repos: &[String],
     ) -> Result<PrPage> {
         let q = format!(
             "is:pr reviewed-by:{user} is:open sort:updated-desc{}{}",
             build_repo_scope(repos),
             updated_since(since)
         );
-        self.search_prs_page(&build_query(&q, filter_bots, &[]), page_size, cursor)
+        self.search_prs_page(
+            &build_query(&q, filter_bots, excluded_repos),
+            page_size,
+            cursor,
+        )
     }
 
     // ---- On-demand detail queries (used by the PR detail page) ----

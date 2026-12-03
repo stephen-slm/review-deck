@@ -459,6 +459,7 @@ impl Poller {
         let review_since = Some(local_date_days_ago(settings.review_max_age_days()));
         let merged_since = local_date_days_ago(14);
         let poll_merged = settings.my_prs_active_tab() == "merged";
+        let excluded = settings.excluded_repos_for_tracked_orgs();
 
         // Returns false to abandon the cycle.
         let take =
@@ -476,21 +477,21 @@ impl Poller {
             };
 
         if !take(
-            client.get_my_open_prs("", login, filter_bots, &[]),
+            client.get_my_open_prs("", login, filter_bots, &excluded),
             &mut result.my_prs,
         ) || !self.sleep(generation, request_delay)
         {
             return None;
         }
         if !take(
-            client.get_review_requests_for_user("", login, review_since, filter_bots, &[]),
+            client.get_review_requests_for_user("", login, review_since, filter_bots, &excluded),
             &mut result.review_requests,
         ) || !self.sleep(generation, request_delay)
         {
             return None;
         }
         if !take(
-            client.get_reviewed_by_user("", login, review_since, filter_bots, &[]),
+            client.get_reviewed_by_user("", login, review_since, filter_bots, &excluded),
             &mut result.reviewed_by_me,
         ) {
             return None;
@@ -498,7 +499,13 @@ impl Poller {
         if poll_merged
             && (!self.sleep(generation, request_delay)
                 || !take(
-                    client.get_my_recent_merged_prs("", login, merged_since, filter_bots, &[]),
+                    client.get_my_recent_merged_prs(
+                        "",
+                        login,
+                        merged_since,
+                        filter_bots,
+                        &excluded,
+                    ),
                     &mut result.recent_merged,
                 ))
         {
@@ -956,6 +963,25 @@ mod tests {
         let core = logged_in(fake);
         core.poller().set_delays(Duration::ZERO, Duration::ZERO);
         core
+    }
+
+    #[test]
+    fn poll_searches_exclude_tracked_orgs_repos() {
+        let fake = FakeTransport::new();
+        let core = poll_core(&fake);
+        let (tx, _rx) = mpsc::channel();
+        fake.on_graphql("search(", &search_response(vec![]));
+        let settings = core.settings();
+        settings.add_tracked_org("acme").unwrap();
+        settings.add_excluded_repo("acme", "legacy").unwrap();
+        settings.set_my_prs_active_tab("merged").unwrap();
+        core.poller().poll_once(tx);
+        let queries = search_queries(&fake);
+        assert_eq!(queries.len(), 4);
+        assert!(
+            queries.iter().all(|q| q.ends_with(" -repo:acme/legacy")),
+            "{queries:?}"
+        );
     }
 
     #[test]

@@ -239,6 +239,15 @@ impl<'a> SettingsService<'a> {
             .unwrap_or_default()
     }
 
+    /// Every tracked org's excluded repos as `org/repo`, in org order; empty on error.
+    pub fn excluded_repos_for_tracked_orgs(&self) -> Vec<String> {
+        self.get_tracked_orgs()
+            .unwrap_or_default()
+            .iter()
+            .flat_map(|org| self.excluded_repos_for_org(org))
+            .collect()
+    }
+
     // ---- Filters ----
 
     pub fn hide_stacked_prs(&self) -> bool {
