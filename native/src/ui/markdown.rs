@@ -1200,27 +1200,63 @@ fn checkbox(checked: bool, p: Palette) -> Div {
         })
 }
 
+/// The smallest a missing image's placeholder gets, so its label never wraps.
+const IMAGE_PLACEHOLDER_MIN_W: f32 = 72.;
+
 fn image(url: &str, alt: &str, p: Palette) -> Div {
     let url = SharedString::from(url.to_owned());
-    let alt = SharedString::from(alt.to_owned());
-    div().max_w_full().child(
+    let label = SharedString::from(if alt.trim().is_empty() {
+        "image".to_owned()
+    } else {
+        alt.trim().to_owned()
+    });
+    let placeholder = move |loading: bool| {
+        let label = label.clone();
+        move || image_placeholder(label.clone(), loading, p).into_any_element()
+    };
+    // `flex_none`: in a wrapping row the image keeps its width instead of being squeezed
+    // to nothing while it loads or after it fails.
+    div().flex_none().max_w_full().child(
         img(url)
             .max_w_full()
             .rounded_md()
             .border_1()
             .border_color(p.border)
-            .with_fallback(move || {
-                div()
-                    .text_color(p.muted)
-                    .text_size(px(12.))
-                    .child(if alt.is_empty() {
-                        SharedString::from("[image]")
-                    } else {
-                        alt.clone()
-                    })
-                    .into_any_element()
-            }),
+            .with_loading(placeholder(true))
+            .with_fallback(placeholder(false)),
     )
+}
+
+/// The alt text (or "image") on one line beside an image icon, while an image loads or
+/// after it failed.
+fn image_placeholder(label: SharedString, loading: bool, p: Palette) -> Div {
+    div()
+        .debug_selector(move || {
+            if loading {
+                "md-image-loading".into()
+            } else {
+                "md-image-fallback".into()
+            }
+        })
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .min_w(px(IMAGE_PLACEHOLDER_MIN_W))
+        .px_2()
+        .py_1()
+        .whitespace_nowrap()
+        .overflow_hidden()
+        .text_ellipsis()
+        .text_color(p.muted)
+        .text_size(px(12.))
+        .child(
+            Icon::new(IconName::Frame)
+                .xsmall()
+                .flex_none()
+                .text_color(p.muted),
+        )
+        .child(div().min_w_0().truncate().child(label))
 }
 
 #[cfg(test)]
@@ -1429,6 +1465,37 @@ Hidden **text**
                 .size_full()
                 .child(render_markdown(&self.markdown, "preview", window, cx))
         }
+    }
+
+    #[gpui::test]
+    fn a_missing_image_shows_its_alt_text_on_one_line(cx: &mut gpui::TestAppContext) {
+        // As GitHub's pasted pictures: HTML `<img>` in a paragraph, in a narrow column.
+        let markdown = Markdown::parse(
+            "Some text.\n\n<img width=\"1200\" alt=\"image\" src=\"https://github.com/user-attachments/assets/x\" />\n",
+        );
+        cx.update(crate::initialize_ui);
+        let (_, cx) = cx.add_window_view(|_, _| Preview { markdown });
+        cx.run_until_parked();
+        // The test app has no HTTP client, so the image fails (or, until it does, loads).
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let fallback = cx
+            .debug_bounds("md-image-fallback")
+            .or_else(|| cx.debug_bounds("md-image-loading"))
+            .expect("the placeholder renders");
+        assert!(
+            fallback.size.width >= px(IMAGE_PLACEHOLDER_MIN_W),
+            "{:?}",
+            fallback.size
+        );
+        assert!(
+            fallback.size.height < px(30.),
+            "one line, not a character per line: {:?}",
+            fallback.size
+        );
     }
 
     #[gpui::test]

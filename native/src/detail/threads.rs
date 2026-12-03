@@ -330,6 +330,7 @@ impl PrDetail {
                 self.markdown(&comment.id, &comment.body);
             }
         }
+        self.resolve_attachments(cx);
         if !self.review.list_initialized {
             let resolved: HashSet<String> = self
                 .visible_threads()

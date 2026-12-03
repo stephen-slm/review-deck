@@ -738,7 +738,8 @@ fn expanding_context_fetches_head_content(cx: &mut TestAppContext) {
     let harness = harness();
     let content: String = (1..=20).map(|n| format!("line {n}\n")).collect();
     harness.fake.on_get("/contents/", json_response(&content));
-    let (_root, _view, cx) = open_detail(&harness, cx);
+    let (_root, view, cx) = open_detail(&harness, cx);
+    super::review_tests::show_files(&view, cx);
 
     assert!(cx.debug_bounds("expand-trailing-0").is_none());
     click(cx, "expand-all-0-0");
@@ -797,6 +798,7 @@ fn since_last_review_shows_the_comparison(cx: &mut TestAppContext) {
         ),
     );
     let (_root, view, cx) = open_detail(&harness, cx);
+    super::review_tests::show_files(&view, cx);
     let rows = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| view.read(cx).file_tree().read(cx).rows().len())
     };
@@ -901,4 +903,49 @@ fn mark_ready_from_the_palette_swallows_errors(cx: &mut TestAppContext) {
             .is_some_and(|e| e.contains("forbidden"))
     );
     assert!(toasts(&root, cx).is_empty());
+}
+
+const ATTACHMENT: &str = "a1044263-6e9e-48c8-baa3-a8819847cd2c";
+
+#[gpui::test]
+fn a_pasted_picture_asks_for_its_signed_url_and_never_stacks_its_alt_text(cx: &mut TestAppContext) {
+    let harness = harness();
+    let mut node = pr_node("Pictures", "head1");
+    node["body"] = json!(format!(
+        "Adds a layout picker.\n\n- One\n- Two\n\n<img width=\"1240\" height=\"800\" alt=\"image\" src=\"https://github.com/user-attachments/assets/{ATTACHMENT}\" />\n"
+    ));
+    set_pr_node(&harness.fake, node);
+    let signed =
+        format!("https://private-user-images.githubusercontent.com/1/2-{ATTACHMENT}.png?jwt=t");
+    harness.fake.on_graphql(
+        "bodyHTML",
+        &json!({"data": {"node": {
+            "bodyHTML": format!("<p><img src=\"{}\" alt=\"image\"></p>", signed.replace('&', "&amp;")),
+            "comments": {"nodes": []}, "reviews": {"nodes": []}, "reviewThreads": {"nodes": []},
+        }}})
+        .to_string(),
+    );
+    let (_root, _view, cx) = open_detail(&harness, cx);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+
+    let asked: Vec<_> = harness
+        .fake
+        .graphql_calls()
+        .into_iter()
+        .filter(|q| q.query.contains("bodyHTML"))
+        .collect();
+    assert_eq!(asked.len(), 1, "asked once for the signed URLs");
+    assert!(crate::image_client::has_signed_attachment(ATTACHMENT));
+
+    // The test app cannot load it: the alt text sits on one line.
+    let placeholder = cx
+        .debug_bounds("md-image-fallback")
+        .or_else(|| cx.debug_bounds("md-image-loading"))
+        .expect("the placeholder renders");
+    assert!(
+        placeholder.size.width >= gpui::px(60.) && placeholder.size.height < gpui::px(30.),
+        "{:?}",
+        placeholder.size
+    );
 }

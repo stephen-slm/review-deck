@@ -34,6 +34,8 @@ struct Route {
 struct Inner {
     routes: Vec<Route>,
     calls: Vec<Call>,
+    /// `(url, with_token)` of every image hop, also recorded as a GET.
+    image_hops: Vec<(String, bool)>,
 }
 
 #[derive(Clone, Default)]
@@ -140,6 +142,11 @@ impl FakeTransport {
             .collect()
     }
 
+    /// `(url, with_token)` of every [`Transport::get_image_hop`].
+    pub fn image_hops(&self) -> Vec<(String, bool)> {
+        self.lock().image_hops.clone()
+    }
+
     /// `(url, accept)` of every GET.
     pub fn get_calls(&self) -> Vec<(String, Option<String>)> {
         self.calls()
@@ -190,5 +197,10 @@ impl Transport for FakeTransport {
                 accept: accept.map(str::to_string),
             },
         )
+    }
+
+    fn get_image_hop(&self, url: &str, with_token: bool, max_bytes: usize) -> Result<HttpResponse> {
+        self.lock().image_hops.push((url.to_string(), with_token));
+        self.get_limited(url, max_bytes)
     }
 }

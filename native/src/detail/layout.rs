@@ -1,5 +1,5 @@
-//! The detail page's layout: header and walkthrough over the files and diff (or the
-//! conversation), with the rail on the right.
+//! The detail page's layout: the header, then the centre column's tabs (Walkthrough, AI
+//! review & tour, Files, Conversation), each filling the column, with the rail on the right.
 
 use chrono::Utc;
 use gpui::{
@@ -36,9 +36,11 @@ impl PrDetail {
             .flex()
             .flex_col()
             .child(self.render_header(&pr, cx))
-            .child(self.render_walkthrough(&pr, p, window, cx))
             .child(self.render_centre_tabs(p, cx))
             .child(match self.centre {
+                CentreTab::Walkthrough | CentreTab::Ai => self
+                    .render_walkthrough(&pr, p, window, cx)
+                    .into_any_element(),
                 CentreTab::Files => div()
                     .flex_1()
                     .min_h_0()
@@ -226,19 +228,48 @@ impl PrDetail {
         )
     }
 
-    fn render_centre_tabs(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+    /// The centre tabs, each keeping its width: in a narrow column the strip scrolls
+    /// sideways instead of letting labels overlap.
+    fn render_centre_tabs(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let files = self.files.value.as_ref().map(Vec::len);
         let comments = self.conversation_count();
-        let tab = |id: &'static str,
-                   glyph: SharedString,
-                   label: &'static str,
-                   count: Option<usize>,
-                   key: &'static str,
-                   target: CentreTab| {
+        let tab = |target: CentreTab| {
+            let (id, glyph, label, count, key): (&'static str, SharedString, _, _, _) = match target
+            {
+                CentreTab::Walkthrough => (
+                    "centre-walkthrough",
+                    AppIcon::FileText.path(),
+                    "Walkthrough",
+                    None,
+                    "1",
+                ),
+                CentreTab::Ai => (
+                    "centre-ai",
+                    AppIcon::Sparkles.path(),
+                    "AI review & tour",
+                    None,
+                    "6",
+                ),
+                CentreTab::Files => (
+                    "centre-files",
+                    AppIcon::FileCode.path(),
+                    "Files",
+                    files,
+                    "4",
+                ),
+                CentreTab::Conversation => (
+                    "centre-conversation",
+                    AppIcon::MessageSquare.path(),
+                    "Conversation",
+                    comments,
+                    "3",
+                ),
+            };
             let active = self.centre == target;
             div()
                 .id(id)
                 .debug_selector(move || id.to_string())
+                .flex_shrink_0()
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -250,14 +281,15 @@ impl PrDetail {
                 } else {
                     gpui::transparent_black()
                 })
+                .whitespace_nowrap()
                 .text_size(px(TEXT_SM))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if active { p.text } else { p.muted })
                 .cursor_pointer()
                 .hover(move |s| s.text_color(p.text))
-                .on_click(
-                    cx.listener(move |this, _: &ClickEvent, _, cx| this.set_centre(target, cx)),
-                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.select_tab(target, window, cx)
+                }))
                 .child(icon(glyph, 14.))
                 .child(label)
                 .when_some(count, |el, count| {
@@ -273,27 +305,15 @@ impl PrDetail {
                 .child(kbd(key, p.muted, p))
         };
         div()
+            .id("centre-tabs")
+            .debug_selector(|| "centre-tabs".into())
             .flex_shrink_0()
             .flex()
             .items_center()
             .px_2()
+            .overflow_x_scroll()
             .border_b_1()
             .border_color(p.border_subtle)
-            .child(tab(
-                "centre-files",
-                AppIcon::FileText.path(),
-                "Files",
-                files,
-                "4",
-                CentreTab::Files,
-            ))
-            .child(tab(
-                "centre-conversation",
-                AppIcon::MessageSquare.path(),
-                "Conversation",
-                comments,
-                "3",
-                CentreTab::Conversation,
-            ))
+            .children(CentreTab::ALL.map(tab))
     }
 }

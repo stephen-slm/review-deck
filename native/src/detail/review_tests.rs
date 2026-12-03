@@ -76,7 +76,14 @@ fn open<'a>(
 ) -> (Entity<PrDetail>, &'a mut VisualTestContext) {
     with_threads(harness);
     let (_, view, cx) = open_detail(harness, cx);
+    show_files(&view, cx);
     (view, cx)
+}
+
+/// The Files tab, keeping the focused section.
+pub(super) fn show_files(view: &Entity<PrDetail>, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| view.update(cx, |view, cx| view.toggle_walkthrough(cx)));
+    cx.run_until_parked();
 }
 
 fn focus_page(view: &Entity<PrDetail>, cx: &mut VisualTestContext) {

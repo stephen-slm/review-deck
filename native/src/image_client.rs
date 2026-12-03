@@ -6,11 +6,17 @@
 //! never leaves GitHub hosts), everything else is a plain GET. Requests run on a small
 //! worker pool, concurrent requests for one URL share a fetch, bodies over
 //! [`MAX_IMAGE_BYTES`] are refused, and successful bodies are kept in a byte-capped LRU.
+//!
+//! A private repository's pasted picture (`github.com/user-attachments/assets/<uuid>`)
+//! does not load with a token: github.com serves a web page. The detail page registers the
+//! signed URLs the API renders for its PR ([`register_attachments`]), and a fetch of such a
+//! URL uses the signed one, waiting briefly for it when github.com refused the plain one.
+//! The body is cached under the Markdown's URL, so it outlives the signature.
 
 use std::collections::HashMap;
 use std::io::Read as _;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context as _, anyhow};
@@ -20,6 +26,7 @@ use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use gpui::http_client::{self, AsyncBody, HttpClient, Request, Response, Url, http::HeaderValue};
 pub use review_deck_core::github::MAX_IMAGE_BYTES;
+use review_deck_core::github::attachments::attachment_id;
 use review_deck_core::github::is_allowed_image_url;
 use review_deck_core::services::Core;
 
@@ -51,6 +58,52 @@ pub fn route_image(url: &str, signed_in: bool) -> ImageRoute {
     } else {
         ImageRoute::Plain
     }
+}
+
+/// How long a refused attachment waits for the detail page to register its signed URL.
+const SIGNED_WAIT: Duration = Duration::from_secs(15);
+
+/// Attachment UUID → signed URL, from the API's rendered HTML.
+#[derive(Default)]
+struct Signed {
+    urls: Mutex<HashMap<String, String>>,
+    changed: Condvar,
+}
+
+fn signed() -> &'static Signed {
+    static SIGNED: OnceLock<Signed> = OnceLock::new();
+    SIGNED.get_or_init(Signed::default)
+}
+
+/// Records signed attachment URLs (`Client::attachment_urls`), newest winning.
+pub fn register_attachments(urls: impl IntoIterator<Item = (String, String)>) {
+    let signed = signed();
+    signed
+        .urls
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .extend(urls);
+    signed.changed.notify_all();
+}
+
+/// Whether a signed URL is known for the attachment.
+pub fn has_signed_attachment(id: &str) -> bool {
+    signed()
+        .urls
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(id)
+}
+
+/// The signed URL for `id`, waiting up to `wait` for one to be registered.
+fn signed_attachment(id: &str, wait: Duration) -> Option<String> {
+    let signed = signed();
+    let urls = signed.urls.lock().unwrap_or_else(|e| e.into_inner());
+    let (urls, _) = signed
+        .changed
+        .wait_timeout_while(urls, wait, |urls| !urls.contains_key(id))
+        .unwrap_or_else(|e| e.into_inner());
+    urls.get(id).cloned()
 }
 
 #[derive(Clone)]
@@ -138,11 +191,28 @@ impl Shared {
             ImageRoute::Authenticated => {
                 let client = client.context("signed out")?;
                 // The core applies MAX_IMAGE_BYTES while reading.
-                let (content_type, body) = client.fetch_image(url)?;
-                Ok(Fetched {
-                    content_type,
-                    body: body.into(),
-                })
+                let fetch = |url: &str| -> anyhow::Result<Fetched> {
+                    let (content_type, body) = client.fetch_image(url)?;
+                    Ok(Fetched {
+                        content_type,
+                        body: body.into(),
+                    })
+                };
+                let Some(id) = attachment_id(url).filter(|_| !url.contains("?jwt=")) else {
+                    return fetch(url);
+                };
+                if let Some(signed) = signed_attachment(&id, Duration::ZERO) {
+                    return fetch(&signed);
+                }
+                // A public repository's attachment redirects to S3; a private one needs the
+                // signed URL the detail page is fetching.
+                match fetch(url) {
+                    Ok(fetched) => Ok(fetched),
+                    Err(error) => match signed_attachment(&id, SIGNED_WAIT) {
+                        Some(signed) => fetch(&signed),
+                        None => Err(error),
+                    },
+                }
             }
             ImageRoute::Plain => {
                 let plain = self
@@ -420,6 +490,65 @@ mod tests {
 
         let rejected = futures::executor::block_on(client.get("file:///x", ().into(), true));
         assert!(rejected.is_err());
+    }
+
+    fn page() -> review_deck_core::github::HttpResponse {
+        let mut page = response(200, "<!DOCTYPE html>");
+        page.headers = vec![("Content-Type".into(), "text/html; charset=utf-8".into())];
+        page
+    }
+
+    fn png() -> review_deck_core::github::HttpResponse {
+        let mut image = response(200, "PNG");
+        image.headers = vec![("Content-Type".into(), "image/png".into())];
+        image
+    }
+
+    #[test]
+    fn a_private_attachment_loads_through_its_signed_url() {
+        let fake = FakeTransport::new();
+        let id = "11111111-2222-4333-8444-555555555555";
+        let asset = format!("https://github.com/user-attachments/assets/{id}");
+        let signed_url =
+            format!("https://private-user-images.githubusercontent.com/1/2-{id}.png?jwt=t");
+        fake.on_get("user-attachments", page());
+        fake.on_get("private-user-images", png());
+        let client = ImageClient::new(Some(signed_in(&fake)));
+
+        // Refused by github.com, then served once the page registers the signed URL.
+        let register = {
+            let signed_url = signed_url.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(50));
+                register_attachments([(id.to_string(), signed_url)]);
+            })
+        };
+        let response = futures::executor::block_on(client.get(&asset, ().into(), true)).unwrap();
+        register.join().unwrap();
+        assert_eq!(body(response), b"PNG");
+        assert!(has_signed_attachment(id));
+        let urls: Vec<String> = fake.get_calls().into_iter().map(|(u, _)| u).collect();
+        assert_eq!(urls, [asset.clone(), signed_url.clone()]);
+
+        // Cached under the Markdown's URL: no second fetch once the signature expires.
+        futures::executor::block_on(client.get(&asset, ().into(), true)).unwrap();
+        assert_eq!(fake.get_calls().len(), 2);
+    }
+
+    #[test]
+    fn a_known_signed_url_is_used_directly() {
+        let fake = FakeTransport::new();
+        let id = "66666666-2222-4333-8444-555555555555";
+        let asset = format!("https://github.com/user-attachments/assets/{id}");
+        let signed_url =
+            format!("https://private-user-images.githubusercontent.com/1/2-{id}.png?jwt=t");
+        register_attachments([(id.to_string(), signed_url.clone())]);
+        fake.on_get("private-user-images", png());
+        let client = ImageClient::new(Some(signed_in(&fake)));
+        let response = futures::executor::block_on(client.get(&asset, ().into(), true)).unwrap();
+        assert_eq!(body(response), b"PNG");
+        let urls: Vec<String> = fake.get_calls().into_iter().map(|(u, _)| u).collect();
+        assert_eq!(urls, [signed_url]);
     }
 
     #[test]

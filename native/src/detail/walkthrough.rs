@@ -6,7 +6,6 @@
 
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px,
-    relative,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{IconName, IconNamed};
@@ -14,7 +13,7 @@ use review_deck_core::ai::StructuredReview;
 use review_deck_core::github::models::PullRequest;
 
 use super::ai_panels::{AiKind, WalkthroughView, ai_button, failure_box, meta_row, purple};
-use super::header::{icon, kbd};
+use super::header::icon;
 use super::view::{PrDetail, Section};
 use crate::assets::AppIcon;
 use crate::theme::{CODE_FONT_FAMILY, Palette};
@@ -29,104 +28,26 @@ impl PrDetail {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let open = self.walkthrough_open;
         let view = self.ai.view;
-        let toggle = div()
-            .id("walkthrough-toggle")
-            .debug_selector(|| "walkthrough-toggle".into())
-            .flex()
-            .items_center()
-            .gap_2()
-            .py(px(6.))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_walkthrough(cx)))
-            .child(
-                icon(
-                    if open {
-                        IconName::ChevronDown.path()
-                    } else {
-                        IconName::ChevronRight.path()
-                    },
-                    14.,
-                )
-                .text_color(p.muted),
-            );
-        let tab = |id: &'static str,
-                   glyph: SharedString,
-                   label: &'static str,
-                   key: &'static str,
-                   target: WalkthroughView,
-                   section: Section| {
-            let active = view == target;
-            let focused = self.section == section;
+        // The generate buttons sit on their own row above the tab's content and wrap, so
+        // they never cover it however narrow the column.
+        let toolbar = self.render_ai_toolbar(p, cx).map(|toolbar| {
             div()
-                .id(id)
-                .debug_selector(move || id.to_string())
+                .flex_shrink_0()
                 .flex()
-                .items_center()
-                .gap(px(6.))
-                .px_2()
-                .py(px(6.))
-                .border_b_2()
-                .border_color(if active && open {
-                    p.accent
-                } else {
-                    gpui::transparent_black()
-                })
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.ai.view = target;
-                    this.focus_section(section, window, cx)
-                }))
-                .child(icon(glyph, 14.).text_color(p.muted))
-                .child(
-                    div()
-                        .text_size(px(TEXT_SM))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if focused || active { p.text } else { p.muted })
-                        .child(label),
-                )
-                .child(kbd(key, p.muted, p))
-        };
-        let header = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_4()
-            .child(toggle)
-            .child(tab(
-                "walkthrough-tab-overview",
-                AppIcon::FileText.path(),
-                "Walkthrough",
-                "1",
-                WalkthroughView::Overview,
-                Section::Description,
-            ))
-            .child(tab(
-                "walkthrough-tab-ai",
-                AppIcon::Sparkles.path(),
-                "AI review & tour",
-                "6",
-                WalkthroughView::Ai,
-                Section::Ai,
-            ))
-            .child(div().flex_1())
-            .children(self.render_ai_toolbar(p, cx));
+                .justify_end()
+                .px_4()
+                .pt_2()
+                .child(toolbar)
+        });
         let mut section = div()
             .debug_selector(|| "detail-walkthrough".into())
-            .flex_shrink_0()
-            .max_h(relative(match view {
-                WalkthroughView::Overview => 0.38,
-                WalkthroughView::Ai => 0.6,
-            }))
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
-            .border_b_1()
-            .border_color(p.border_subtle)
-            .child(header);
-        if !open {
-            return section;
-        }
+            .pt_1()
+            .children(toolbar);
         let scroll = div()
             .id("walkthrough-body")
             .flex_1()
@@ -134,6 +55,7 @@ impl PrDetail {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.walkthrough_scroll)
+            .pt_2()
             .pb_3()
             .flex()
             .flex_col()
@@ -277,6 +199,7 @@ impl PrDetail {
                 div()
                     .debug_selector(|| "walkthrough-review-cta".into())
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_3()
                     .rounded_lg()
@@ -287,8 +210,10 @@ impl PrDetail {
                     .py(px(10.))
                     .child(icon(AppIcon::Sparkles.path(), 16.).text_color(purple.opacity(0.7)))
                     .child(
+                        // Below its width the button wraps under the text.
                         div()
                             .flex_1()
+                            .min_w(px(180.))
                             .text_size(px(TEXT_SM))
                             .text_color(p.muted)
                             .child("No AI walkthrough yet: a summary, file cohorts and inline findings."),

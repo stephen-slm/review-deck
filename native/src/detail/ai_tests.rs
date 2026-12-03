@@ -154,7 +154,7 @@ fn open<'a>(
     (root, view, cx)
 }
 
-/// Folds the walkthrough so the diff has the room.
+/// Switches between the Walkthrough (or AI) tab and Files, keeping the section.
 fn fold_walkthrough(view: &Entity<PrDetail>, cx: &mut VisualTestContext) {
     cx.update(|_, cx| view.update(cx, |view, cx| view.toggle_walkthrough(cx)));
     cx.run_until_parked();
@@ -731,5 +731,132 @@ fn key_7_opens_the_code_tour_and_enter_starts_it(cx: &mut TestAppContext) {
     assert_eq!(
         cx.update(|_, cx| view.read(cx).ai_enter_target()),
         Some(AiKind::Review)
+    );
+}
+
+fn no_overlap(cx: &mut VisualTestContext, selectors: &[&'static str]) {
+    let bounds: Vec<_> = selectors
+        .iter()
+        .map(|s| {
+            cx.debug_bounds(s)
+                .unwrap_or_else(|| panic!("{s} is not rendered"))
+        })
+        .collect();
+    for (i, a) in bounds.iter().enumerate() {
+        for (j, b) in bounds.iter().enumerate().skip(i + 1) {
+            assert!(
+                !a.intersects(b),
+                "{} {a:?} overlaps {} {b:?}",
+                selectors[i],
+                selectors[j]
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn a_narrow_column_wraps_the_ai_buttons_instead_of_overlapping(cx: &mut TestAppContext) {
+    let harness = harness();
+    let (_, _view, cx) = open(&harness, Arc::new(FakeAi::default()), cx);
+    for width in [1400., 760.] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
+        cx.run_until_parked();
+        let tabs = [
+            "centre-walkthrough",
+            "centre-ai",
+            "centre-files",
+            "centre-conversation",
+        ];
+        no_overlap(cx, &tabs);
+        let strip = cx.debug_bounds("centre-tabs").unwrap();
+        for tab in tabs {
+            assert!(
+                cx.debug_bounds(tab).unwrap().size.height < gpui::px(40.),
+                "{tab} keeps one line at {width}"
+            );
+        }
+        let buttons = [
+            "ai-generate-summary",
+            "ai-generate-title",
+            "ai-generate-description",
+            "ai-generate-review",
+        ];
+        no_overlap(cx, &buttons);
+        for button in buttons {
+            let b = cx.debug_bounds(button).unwrap();
+            assert!(b.top() >= strip.bottom(), "{button} sits under the tabs");
+            assert!(b.size.height < gpui::px(30.), "{button} keeps one line");
+        }
+        // The call to action keeps its text readable and its button on one line.
+        let cta = cx.debug_bounds("walkthrough-review-cta").unwrap();
+        let generate = cx.debug_bounds("walkthrough-generate").unwrap();
+        assert!(cta.contains(&generate.origin) && generate.size.height < gpui::px(30.));
+    }
+}
+
+#[gpui::test]
+fn the_centre_tabs_fill_the_column_and_follow_the_number_keys(cx: &mut TestAppContext) {
+    use super::view::CentreTab;
+    let harness = harness();
+    let (_, view, cx) = open(&harness, FakeAi::with_review(STRUCTURED), cx);
+    let at = |view: &Entity<PrDetail>, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let v = view.read(cx);
+            (v.centre(), v.section())
+        })
+    };
+    assert_eq!(
+        at(&view, cx),
+        (CentreTab::Walkthrough, Section::Description)
+    );
+    let viewport = cx.update(|window, _| window.viewport_size());
+    let body = cx.debug_bounds("detail-walkthrough").unwrap();
+    assert!(
+        body.bottom() > viewport.height - gpui::px(40.),
+        "the walkthrough fills the column: {body:?} in {viewport:?}"
+    );
+
+    for (key, tab, section) in [
+        ("4", CentreTab::Files, Section::Files),
+        ("6", CentreTab::Ai, Section::Ai),
+        ("3", CentreTab::Conversation, Section::Conversation),
+        ("7", CentreTab::Ai, Section::Ai),
+        ("8", CentreTab::Conversation, Section::Conversation),
+        ("1", CentreTab::Walkthrough, Section::Description),
+    ] {
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        assert_eq!(at(&view, cx), (tab, section), "key {key}");
+    }
+    // 2 and 5 focus the rail and leave the tab.
+    cx.simulate_keystrokes("2");
+    assert_eq!(at(&view, cx), (CentreTab::Walkthrough, Section::Checks));
+    cx.simulate_keystrokes("5");
+    assert_eq!(at(&view, cx), (CentreTab::Walkthrough, Section::Commits));
+
+    click(cx, "centre-files");
+    assert_eq!(at(&view, cx), (CentreTab::Files, Section::Files));
+    let pane = cx.debug_bounds("code-0-new-12").expect("the diff shows");
+    assert!(pane.top() > cx.debug_bounds("centre-tabs").unwrap().bottom());
+    click(cx, "centre-conversation");
+    assert_eq!(
+        at(&view, cx),
+        (CentreTab::Conversation, Section::Conversation)
+    );
+    click(cx, "centre-ai");
+    assert_eq!(at(&view, cx), (CentreTab::Ai, Section::Ai));
+    assert_eq!(
+        cx.update(|_, cx| view.read(cx).walkthrough_view()),
+        WalkthroughView::Ai
+    );
+
+    // A cohort's file switches to Files at that file; its findings are inline there.
+    click(cx, "centre-walkthrough");
+    click(cx, "cohort-file-0-0");
+    assert_eq!(at(&view, cx), (CentreTab::Files, Section::Files));
+    assert!(
+        cx.update(|_, cx| view.read(cx).block_layout())
+            .iter()
+            .any(|(key, _)| *key == BlockKey::Finding(0))
     );
 }

@@ -141,11 +141,34 @@ impl Section {
     }
 }
 
-/// What the centre column shows below the walkthrough.
+/// The centre column's tab, under the header: React's Description (with its AI panels),
+/// AI Review with Code Tour, Files and Comments with Activity. Checks and Commits live in
+/// the rail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CentreTab {
+    Walkthrough,
+    Ai,
     Files,
     Conversation,
+}
+
+impl CentreTab {
+    pub const ALL: [CentreTab; 4] = [
+        CentreTab::Walkthrough,
+        CentreTab::Ai,
+        CentreTab::Files,
+        CentreTab::Conversation,
+    ];
+
+    /// The section the tab focuses.
+    pub fn section(self) -> Section {
+        match self {
+            CentreTab::Walkthrough => Section::Description,
+            CentreTab::Ai => Section::Ai,
+            CentreTab::Files => Section::Files,
+            CentreTab::Conversation => Section::Conversation,
+        }
+    }
 }
 
 /// A popover or dialog over the rail; one at a time.
@@ -297,6 +320,8 @@ pub struct PrDetail {
     pub(super) review: ReviewUi,
     since_last_review: bool,
     since_files: Option<Vec<PrFile>>,
+    /// Attachment UUIDs whose signed URLs were asked for (`resolve_attachments`).
+    pub(super) attachments_asked: std::collections::HashSet<String>,
     /// The files last handed to the tree and diff, so unchanged refreshes skip re-highlighting.
     shown_files: Option<Vec<PrFile>>,
     pub(super) tools: Option<ToolAvailability>,
@@ -308,7 +333,6 @@ pub struct PrDetail {
     pub(super) description: Option<(String, Markdown)>,
     /// Parsed review bodies by review ID.
     pub(super) review_bodies: HashMap<String, Markdown>,
-    pub(super) walkthrough_open: bool,
     pub(super) section: Section,
     pub(super) centre: CentreTab,
     pub(super) tree: Entity<FileTree>,
@@ -425,6 +449,7 @@ impl PrDetail {
             review: ReviewUi::new(window, cx),
             since_last_review: false,
             since_files: None,
+            attachments_asked: Default::default(),
             shown_files: None,
             tools: None,
             local_path: None,
@@ -433,9 +458,8 @@ impl PrDetail {
             settings,
             description: None,
             review_bodies: HashMap::new(),
-            walkthrough_open: true,
             section: Section::Description,
-            centre: CentreTab::Files,
+            centre: CentreTab::Walkthrough,
             tree,
             pane,
             viewed,
@@ -546,8 +570,13 @@ impl PrDetail {
             .collect()
     }
 
+    /// The Walkthrough or AI tab is shown.
     pub fn walkthrough_open(&self) -> bool {
-        self.walkthrough_open
+        matches!(self.centre, CentreTab::Walkthrough | CentreTab::Ai)
+    }
+
+    pub fn centre(&self) -> CentreTab {
+        self.centre
     }
 
     // ---- Background work --------------------------------------------------------------------
@@ -816,6 +845,7 @@ impl PrDetail {
         // the fetched state.
         self.actions.merge_result = None;
         self.pr = Some(pr);
+        self.resolve_attachments(cx);
         if repo_changed {
             self.find_local_clone(cx);
         }
@@ -884,6 +914,53 @@ impl PrDetail {
             cx,
         );
         self.load_comments(cx);
+    }
+
+    /// Private attachments in the description, reviews and comments load through signed
+    /// URLs (see `image_client`): asks the API for them once per new attachment.
+    pub(super) fn resolve_attachments(&mut self, cx: &mut Context<Self>) {
+        use review_deck_core::github::attachments::attachment_ids;
+        let mut texts: Vec<&str> = Vec::new();
+        if let Some(pr) = &self.pr {
+            texts.push(&pr.body);
+            texts.extend(pr.reviews.iter().map(|r| r.body.as_str()));
+        }
+        if let Some(comments) = &self.comments.value {
+            texts.extend(comments.issue_comments.iter().map(|c| c.body.as_str()));
+            for thread in &comments.review_threads {
+                texts.extend(thread.comments.iter().map(|c| c.body.as_str()));
+            }
+        }
+        let new: Vec<String> = texts
+            .into_iter()
+            .flat_map(attachment_ids)
+            .filter(|id| {
+                !self.attachments_asked.contains(id)
+                    && !crate::image_client::has_signed_attachment(id)
+            })
+            .collect();
+        if new.is_empty() {
+            return;
+        }
+        self.attachments_asked.extend(new);
+        let node = self.node_id.clone();
+        self.spawn_action(
+            move |core| {
+                core.client()
+                    .map(|client| client.attachment_urls(&node))
+                    .transpose()
+            },
+            |_, result, _| match result {
+                Ok(Some(urls)) => crate::image_client::register_attachments(urls),
+                Ok(None) => {}
+                Err(error) => crate::debug_log::report(
+                    "image",
+                    format!("signed attachment urls: {error}"),
+                    crate::debug_log::LogLevel::Warn,
+                ),
+            },
+            cx,
+        );
     }
 
     /// `GetPRComments`, after a load or any comment mutation (`refreshComments`). The threads
@@ -1156,7 +1233,14 @@ impl PrDetail {
         self.ai.tour_focus = false;
         match section {
             Section::Description | Section::Ai => {
-                self.walkthrough_open = true;
+                (self.centre, self.ai.view) = if section == Section::Ai {
+                    (CentreTab::Ai, super::ai_panels::WalkthroughView::Ai)
+                } else {
+                    (
+                        CentreTab::Walkthrough,
+                        super::ai_panels::WalkthroughView::Overview,
+                    )
+                };
                 self.walkthrough_scroll.set_offset(point(px(0.), px(0.)));
                 self.focus.focus(window);
             }
@@ -1278,14 +1362,21 @@ impl PrDetail {
         }
     }
 
+    /// Between the Walkthrough (or AI) tab and Files, keeping the focused section.
     pub fn toggle_walkthrough(&mut self, cx: &mut Context<Self>) {
-        self.walkthrough_open = !self.walkthrough_open;
+        self.centre = match self.centre {
+            CentreTab::Walkthrough | CentreTab::Ai => CentreTab::Files,
+            _ => match self.ai.view {
+                super::ai_panels::WalkthroughView::Ai => CentreTab::Ai,
+                super::ai_panels::WalkthroughView::Overview => CentreTab::Walkthrough,
+            },
+        };
         cx.notify();
     }
 
-    pub fn set_centre(&mut self, tab: CentreTab, cx: &mut Context<Self>) {
-        self.centre = tab;
-        cx.notify();
+    /// A tab's click: shows it and focuses its section.
+    pub fn select_tab(&mut self, tab: CentreTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_section(tab.section(), window, cx);
     }
 
     /// Opens `overlay`, or closes it when it is already open.

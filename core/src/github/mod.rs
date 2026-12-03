@@ -4,6 +4,7 @@
 //! GraphQL documents are the exact strings shurcooL/githubv4 derives from the Go query
 //! structs (`core/tests/fixtures/go_graphql_requests.json` records them).
 
+pub mod attachments;
 mod error;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
@@ -97,7 +98,18 @@ pub trait Transport: Send + Sync {
         check_body_size(response.body.len() as u64, max_bytes)?;
         Ok(response)
     }
+
+    /// One hop of an image fetch: a GET that does not follow redirects, with the token only
+    /// when `with_token`. [`Client::fetch_image`] follows the hops itself so the token is
+    /// never sent past a GitHub host (a signed S3 URL also rejects a second credential).
+    fn get_image_hop(&self, url: &str, with_token: bool, max_bytes: usize) -> Result<HttpResponse> {
+        let _ = with_token;
+        self.get_limited(url, max_bytes)
+    }
 }
+
+/// Redirects an image fetch follows, as Go's `http.Client` (10).
+pub const MAX_IMAGE_REDIRECTS: usize = 10;
 
 /// Images larger than this are refused (`Client::fetch_image`).
 pub const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
@@ -112,6 +124,8 @@ fn check_body_size(len: u64, max_bytes: usize) -> Result<()> {
 /// The real transport: reqwest with a bearer token.
 pub struct HttpTransport {
     http: reqwest::blocking::Client,
+    /// The same, without following redirects: image hops are followed one by one.
+    images: reqwest::blocking::Client,
     token: String,
 }
 
@@ -122,20 +136,28 @@ impl HttpTransport {
     const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
     pub fn new(token: &str) -> Result<Self> {
-        let http = reqwest::blocking::Client::builder()
-            .user_agent(concat!("review-deck/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Self::CONNECT_TIMEOUT)
-            .timeout(Self::REQUEST_TIMEOUT)
+        let builder = || {
+            reqwest::blocking::Client::builder()
+                .user_agent(concat!("review-deck/", env!("CARGO_PKG_VERSION")))
+                .connect_timeout(Self::CONNECT_TIMEOUT)
+                .timeout(Self::REQUEST_TIMEOUT)
+        };
+        let http = builder()
+            .build()
+            .map_err(|e| GithubError::Other(e.to_string()))?;
+        let images = builder()
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| GithubError::Other(e.to_string()))?;
         Ok(Self {
             http,
+            images,
             token: token.to_string(),
         })
     }
 
     fn send(&self, request: reqwest::blocking::RequestBuilder) -> Result<HttpResponse> {
-        self.send_limited(request, None)
+        self.send_limited(request.bearer_auth(&self.token), None)
     }
 
     /// Sends `request`; with `max_bytes`, refuses a larger `Content-Length` and stops
@@ -146,7 +168,6 @@ impl HttpTransport {
         max_bytes: Option<usize>,
     ) -> Result<HttpResponse> {
         let mut response = request
-            .bearer_auth(&self.token)
             .send()
             .map_err(|e| GithubError::Other(e.to_string()))?;
         let status = response.status().as_u16();
@@ -196,7 +217,15 @@ impl Transport for HttpTransport {
     }
 
     fn get_limited(&self, url: &str, max_bytes: usize) -> Result<HttpResponse> {
-        self.send_limited(self.http.get(url), Some(max_bytes))
+        self.send_limited(self.http.get(url).bearer_auth(&self.token), Some(max_bytes))
+    }
+
+    fn get_image_hop(&self, url: &str, with_token: bool, max_bytes: usize) -> Result<HttpResponse> {
+        let mut request = self.images.get(url);
+        if with_token {
+            request = request.bearer_auth(&self.token);
+        }
+        self.send_limited(request, Some(max_bytes))
     }
 }
 
@@ -235,22 +264,51 @@ impl Client {
         self.retry_delay = delay;
     }
 
-    /// Fetch an image for display with the token, as Go's `ImageProxyMiddleware` did:
-    /// only http(s) URLs on GitHub hosts are fetched, so the token never goes elsewhere.
+    /// Fetch an image for display, as Go's `ImageProxyMiddleware` did: only http(s) URLs
+    /// on GitHub hosts are fetched. Redirects are followed hop by hop and the token goes
+    /// only to GitHub hosts, so `github.com/user-attachments/assets/...` reaches its
+    /// signed S3 URL without the token (which S3 rejects, and which must not leave GitHub).
     /// Returns the upstream content type (may be empty) and body. Go forwarded the
     /// upstream status to the webview; here a non-2xx status is an error, as is a body
-    /// over [`MAX_IMAGE_BYTES`].
+    /// over [`MAX_IMAGE_BYTES`] or a web page (what github.com serves for a private
+    /// attachment without a browser session: see [`attachments`]).
     pub fn fetch_image(&self, url: &str) -> Result<(String, Vec<u8>)> {
         if !is_allowed_image_url(url) {
             return Err(GithubError::Other(format!("url not allowed: {url}")).into());
         }
-        let response = self.transport.get_limited(url, MAX_IMAGE_BYTES)?;
-        if !(200..300).contains(&response.status) {
-            let message = format!("image proxy: upstream returned {}", response.status_line());
-            return Err(GithubError::from_status(&response, message).into());
+        let mut current = reqwest::Url::parse(url)
+            .map_err(|e| GithubError::Other(format!("bad image url {url}: {e}")))?;
+        for _ in 0..=MAX_IMAGE_REDIRECTS {
+            let hop = current.as_str();
+            let response =
+                self.transport
+                    .get_image_hop(hop, is_allowed_image_url(hop), MAX_IMAGE_BYTES)?;
+            if let (301 | 302 | 303 | 307 | 308, Some(location)) =
+                (response.status, response.header("location"))
+            {
+                current = current
+                    .join(location)
+                    .ok()
+                    .filter(|next| matches!(next.scheme(), "http" | "https"))
+                    .ok_or_else(|| {
+                        GithubError::Other(format!("image: bad redirect to {location:?}"))
+                    })?;
+                continue;
+            }
+            if !(200..300).contains(&response.status) {
+                let message = format!("image proxy: upstream returned {}", response.status_line());
+                return Err(GithubError::from_status(&response, message).into());
+            }
+            let content_type = response.content_type().unwrap_or_default().to_string();
+            if content_type.starts_with("text/html") {
+                return Err(GithubError::Other(format!(
+                    "image: {url} returned a web page, not an image"
+                ))
+                .into());
+            }
+            return Ok((content_type, response.body));
         }
-        let content_type = response.content_type().unwrap_or_default().to_string();
-        Ok((content_type, response.body))
+        Err(GithubError::Other(format!("image: too many redirects for {url}")).into())
     }
 
     pub(crate) fn logf(&self, tag: &str, message: &str) {
@@ -618,6 +676,92 @@ mod tests {
             err.github(),
             Some(GithubError::Http { status: 404, .. })
         ));
+    }
+
+    fn redirect(to: &str) -> HttpResponse {
+        HttpResponse {
+            status: 302,
+            headers: vec![("Location".into(), to.into())],
+            body: Vec::new(),
+        }
+    }
+
+    fn png() -> HttpResponse {
+        let mut png = crate::github::fake::response(200, "PNG");
+        png.headers = vec![("Content-Type".into(), "image/png".into())];
+        png
+    }
+
+    #[test]
+    fn fetch_image_follows_redirects_sending_the_token_only_to_github_hosts() {
+        let fake = FakeTransport::new();
+        let asset =
+            "https://github.com/user-attachments/assets/b65281bf-b88a-4031-9b9b-e13bc57facd6";
+        let s3 = "https://github-production-user-asset-6210df.s3.amazonaws.com/1/2.png?X-Amz-Signature=s";
+        fake.on_get(asset, redirect(s3));
+        fake.on_get("amazonaws.com", png());
+        let client = Client::with_transport(Arc::new(fake.clone()));
+        let (content_type, body) = client.fetch_image(asset).unwrap();
+        assert_eq!(
+            (content_type.as_str(), body.as_slice()),
+            ("image/png", &b"PNG"[..])
+        );
+        assert_eq!(
+            fake.image_hops(),
+            [(asset.to_string(), true), (s3.to_string(), false)],
+            "the signed S3 URL is fetched without the token"
+        );
+
+        // A relative redirect on a GitHub host keeps the token.
+        let fake = FakeTransport::new();
+        fake.on_get("/u/1", redirect("/u/1/v2"));
+        fake.on_get("/u/1/v2", png());
+        let client = Client::with_transport(Arc::new(fake.clone()));
+        client
+            .fetch_image("https://avatars.githubusercontent.com/u/1")
+            .unwrap();
+        assert_eq!(
+            fake.image_hops(),
+            [
+                (
+                    "https://avatars.githubusercontent.com/u/1".to_string(),
+                    true
+                ),
+                (
+                    "https://avatars.githubusercontent.com/u/1/v2".to_string(),
+                    true
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn fetch_image_refuses_pages_bad_redirects_and_loops() {
+        // A private attachment fetched with a token: github.com serves a web page.
+        let fake = FakeTransport::new();
+        let mut page = crate::github::fake::response(200, "<!DOCTYPE html>");
+        page.headers = vec![("Content-Type".into(), "text/html; charset=utf-8".into())];
+        fake.on_get("user-attachments", page);
+        fake.on_get("/loop", redirect("https://github.com/loop"));
+        fake.on_get("/file", redirect("file:///etc/passwd"));
+        let client = Client::with_transport(Arc::new(fake.clone()));
+        let err = client
+            .fetch_image(
+                "https://github.com/user-attachments/assets/a1044263-6e9e-48c8-baa3-a8819847cd2c",
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("web page"), "{err}");
+        let err = client.fetch_image("https://github.com/loop").unwrap_err();
+        assert!(err.to_string().contains("too many redirects"), "{err}");
+        let err = client.fetch_image("https://github.com/file").unwrap_err();
+        assert!(err.to_string().contains("bad redirect"), "{err}");
+        assert_eq!(
+            fake.image_hops()
+                .iter()
+                .filter(|(url, _)| url.contains("/loop"))
+                .count(),
+            MAX_IMAGE_REDIRECTS + 1
+        );
     }
 
     #[test]

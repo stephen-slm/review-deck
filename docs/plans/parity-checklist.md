@@ -165,9 +165,13 @@ the detail tabs, the structured AI review and dropping AI events for another PR 
   auto-fill would try again on the next render after a failed fetch.
   The native table stops auto-filling while the list error is set. Refresh, a page change
   or a page-size change clears the error, and auto-fill resumes.
-- **CodeRabbit layout.** React's eight detail tabs are now six focusable sections. Keys
-  7 (the code tour, in the AI section) and 8 (Activity, a view inside Conversation) still
-  work as React's tabs 7 and 8 did.
+- **Detail tabs.** The page has React's tab set, except that Checks and Commits live in the
+  rail. The centre column's tabs, each filling the column, are Walkthrough (React's
+  Description, with the AI summary, title and description panels and the AI walkthrough),
+  AI review & tour (React's AI Review and Code Tour on one tab), Files and Conversation
+  (React's Comments, with Activity as a view in it). Keys 1-8 still select React's tabs:
+  1 Walkthrough, 3 Conversation's comments, 4 Files, 6 AI review, 7 the AI tab at the code
+  tour, 8 Conversation's Activity, and 2 and 5 focus Checks and Commits in the rail.
 - **Structured AI review.** Codex returns JSON (`--output-schema`), shown as summary,
   cohorts and inline finding cards. Markdown reviews cached by the Go app still render.
 - **Merge is always squash**, as the React detail page did. The method chooser is gone.

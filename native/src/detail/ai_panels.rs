@@ -1167,7 +1167,7 @@ impl PrDetail {
     /// when there is nothing to focus, so the keys scroll.
     pub(super) fn ai_move_focus(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
         // Folded, the buttons are hidden: the keys must not act on them.
-        if self.section != Section::Description || !self.walkthrough_open {
+        if self.section != Section::Description || !self.walkthrough_open() {
             return false;
         }
         let count = self.ai_actions().len();
@@ -1189,7 +1189,7 @@ impl PrDetail {
     /// description (the description tab's `onOpen`). In the AI section, start or re-run the
     /// review (the AI Review tab's `onOpen`). False when Enter does nothing here.
     pub(super) fn ai_open_selected(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.walkthrough_open {
+        if !self.walkthrough_open() {
             return false;
         }
         match self.section {
@@ -1267,17 +1267,13 @@ impl PrDetail {
     /// Keeps the walkthrough's view with the focused section, and drops the focused button
     /// when the section changes (`useEffect(..., [activeTab])`).
     pub(super) fn sync_ai_section(&mut self) {
-        if !self.walkthrough_open {
+        if !self.walkthrough_open() {
             self.ai.focused_action = None;
         }
         if self.ai.last_section != Some(self.section) {
             self.ai.last_section = Some(self.section);
             self.ai.focused_action = None;
-            match self.section {
-                Section::Description => self.ai.view = WalkthroughView::Overview,
-                Section::Ai => self.ai.view = WalkthroughView::Ai,
-                _ => {}
-            }
+            // The tabs set the view (`focus_section`).
         }
     }
 
@@ -1453,6 +1449,7 @@ fn base_button(
         .flex_shrink_0()
         .items_center()
         .gap_1()
+        .whitespace_nowrap()
         .rounded_md()
         .border_1()
         .border_color(p.border)
@@ -1751,8 +1748,12 @@ impl PrDetail {
             }
         };
         Some(
+            // Wraps onto more rows rather than crowding the tab's content.
             div()
+                .debug_selector(|| "ai-toolbar".into())
                 .flex()
+                .flex_wrap()
+                .justify_end()
                 .items_center()
                 .gap(px(6.))
                 .child(button(AiKind::Summary, "Summary", "Cancel Summary", None))
