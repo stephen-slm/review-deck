@@ -25,6 +25,9 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("not found")]
     NotFound,
+    /// An operation needs a GitHub client but nobody is logged in (Go's `ErrNotAuthenticated`).
+    #[error("not authenticated")]
+    NotAuthenticated,
     #[error(transparent)]
     Github(#[from] crate::github::GithubError),
     /// An error with the operation that failed, like Go's `fmt.Errorf("...: %w", err)`.
