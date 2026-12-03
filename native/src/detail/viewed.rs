@@ -61,7 +61,13 @@ fn now_secs() -> i64 {
 
 /// Deletes marks saved more than `max_age_secs` before `now` (or without a timestamp).
 pub fn prune(core: &Core, now: i64, max_age_secs: i64) {
-    let Ok(rows) = core.db().settings_with_prefix(KEY_PREFIX) else {
+    prune_prefix(core, KEY_PREFIX, now, max_age_secs);
+}
+
+/// Deletes the settings under `prefix` whose JSON `savedAt` is more than `max_age_secs`
+/// before `now`, or missing.
+pub fn prune_prefix(core: &Core, prefix: &str, now: i64, max_age_secs: i64) {
+    let Ok(rows) = core.db().settings_with_prefix(prefix) else {
         return;
     };
     for (key, raw) in rows {

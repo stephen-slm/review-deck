@@ -93,6 +93,8 @@ impl PrDetail {
             return;
         }
         let was_open = self.review.composer.is_some();
+        // Opened from the diff; `toggle_tour_comment` marks it as the tour's afterwards.
+        self.ai.tour_composer = None;
         self.review.composer = Some(ComposerTarget {
             path,
             side,
@@ -111,6 +113,7 @@ impl PrDetail {
     }
 
     pub fn close_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ai.tour_composer = None;
         if self.review.composer.take().is_none() {
             return;
         }
@@ -346,13 +349,22 @@ pub(super) fn template_dropdown(
 /// The composer block in the diff.
 pub(super) fn render_composer(
     weak: &WeakEntity<PrDetail>,
-    _: &mut Window,
+    window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let Some(this) = weak.upgrade() else {
         return div().into_any_element();
     };
-    let view = this.read(cx);
+    this.update(cx, |view, cx| composer(view, weak, window, cx))
+}
+
+/// [`render_composer`] for a caller that already has the page, as its own render.
+pub(super) fn composer(
+    view: &PrDetail,
+    weak: &WeakEntity<PrDetail>,
+    _: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let Some(target) = view.review.composer.clone() else {
         return div().into_any_element();
     };

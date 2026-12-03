@@ -4,14 +4,13 @@
 use chrono::Utc;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px,
-    relative,
 };
 use gpui_component::{IconName, IconNamed};
 use review_deck_core::github::models::PullRequest;
 use review_deck_core::services::format::time_ago;
 
 use super::header::{icon, kbd, user_avatar};
-use super::view::{CentreTab, PrDetail, Section};
+use super::view::{CentreTab, PrDetail};
 use crate::assets::AppIcon;
 use crate::theme::Palette;
 use crate::ui::{badges, markdown};
@@ -127,78 +126,7 @@ impl PrDetail {
             .into_any_element()
     }
 
-    /// The collapsible walkthrough: today the PR description and the reviews, as the
-    /// Description tab showed them. Task 15 adds the AI summary and cohorts above them.
-    fn render_walkthrough(
-        &self,
-        pr: &PullRequest,
-        p: Palette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let open = self.walkthrough_open;
-        let focused = matches!(self.section, Section::Description | Section::Ai);
-        let toggle = div()
-            .id("walkthrough-toggle")
-            .debug_selector(|| "walkthrough-toggle".into())
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_4()
-            .py(px(6.))
-            .cursor_pointer()
-            .hover(move |s| s.bg(p.raised.opacity(0.5)))
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_walkthrough(cx)))
-            .child(
-                icon(
-                    if open {
-                        IconName::ChevronDown.path()
-                    } else {
-                        IconName::ChevronRight.path()
-                    },
-                    14.,
-                )
-                .text_color(p.muted),
-            )
-            .child(icon(AppIcon::FileText.path(), 14.).text_color(p.muted))
-            .child(
-                div()
-                    .text_size(px(TEXT_SM))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(if focused { p.text } else { p.muted })
-                    .child("Walkthrough"),
-            )
-            .child(kbd("1", p.muted, p));
-        let mut section = div()
-            .debug_selector(|| "detail-walkthrough".into())
-            .flex_shrink_0()
-            .max_h(relative(0.38))
-            .flex()
-            .flex_col()
-            .border_b_1()
-            .border_color(p.border_subtle)
-            .child(toggle);
-        if open {
-            section = section.child(
-                div()
-                    .id("walkthrough-body")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.walkthrough_scroll)
-                    .px_4()
-                    .pb_3()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(self.render_description(pr, p, window, cx))
-                    .children(self.render_reviews(p, window, cx)),
-            );
-        }
-        section
-    }
-
-    fn render_description(
+    pub(super) fn render_description(
         &self,
         pr: &PullRequest,
         p: Palette,
@@ -234,7 +162,7 @@ impl PrDetail {
     }
 
     /// The Description tab's "Reviews" list.
-    fn render_reviews(
+    pub(super) fn render_reviews(
         &self,
         p: Palette,
         window: &mut Window,

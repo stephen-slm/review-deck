@@ -84,6 +84,8 @@ pub enum ReplyOrigin {
     Inline,
     /// In the conversation: Escape closes the box and clears it.
     List,
+    /// Under a code tour step's snippet; as `Inline`, Escape keeps the text.
+    Tour,
 }
 
 /// Which text box a template goes into.
@@ -117,6 +119,8 @@ pub enum BlockKey {
     Thread(String),
     Draft(u64),
     Composer,
+    /// An AI review finding, by its index in the review.
+    Finding(usize),
 }
 
 pub struct ReviewUi {
@@ -363,10 +367,14 @@ impl PrDetail {
                 .or_insert(resolved);
             layout.push((BlockKey::Thread(id), anchor));
         }
+        layout.extend(self.finding_layout());
         for draft in self.drafts(cx) {
             layout.push((BlockKey::Draft(draft.id), draft.anchor()));
         }
-        if let Some(target) = &self.review.composer {
+        // A form opened from a tour step shows there, not in the diff.
+        if let Some(target) = &self.review.composer
+            && !self.composer_in_tour()
+        {
             layout.push((
                 BlockKey::Composer,
                 BlockAnchor::Line {
@@ -386,7 +394,7 @@ impl PrDetail {
                 .filter(|(key, _)| match key {
                     BlockKey::Thread(id) => self.review.shown_threads.get(id) != shown.get(id),
                     BlockKey::Draft(_) => false,
-                    BlockKey::Composer => true,
+                    BlockKey::Composer | BlockKey::Finding(_) => true,
                 })
                 .map(|(_, id)| *id)
                 .collect();
@@ -694,9 +702,10 @@ impl PrDetail {
 fn block_renderer(weak: &WeakEntity<PrDetail>, key: BlockKey) -> BlockRenderer {
     let weak = weak.clone();
     Rc::new(move |window, cx| match &key {
-        BlockKey::Thread(id) => render_inline_thread(&weak, id, window, cx),
+        BlockKey::Thread(id) => render_inline_thread(&weak, id, ReplyOrigin::Inline, window, cx),
         BlockKey::Draft(id) => super::pending_review::render_inline_draft(&weak, *id, cx),
         BlockKey::Composer => super::composer::render_composer(&weak, window, cx),
+        BlockKey::Finding(index) => super::findings::render_finding(&weak, *index, window, cx),
     })
 }
 
@@ -872,23 +881,38 @@ pub(super) fn render_reply_box(
 }
 
 /// `InlineThreadDisplay`.
-fn render_inline_thread(
+/// A thread card in the diff or, with `ReplyOrigin::Tour`, under a tour snippet. The reply
+/// box shows only in the place it was opened from, as there is one reply input.
+pub(super) fn render_inline_thread(
     weak: &WeakEntity<PrDetail>,
     thread_id: &str,
+    origin: ReplyOrigin,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let Some(this) = weak.upgrade() else {
         return div().into_any_element();
     };
-    let view = this.read(cx);
+    this.update(cx, |view, cx| {
+        inline_thread(view, weak, thread_id, origin, window, cx)
+    })
+}
+
+/// [`render_inline_thread`] for a caller that already has the page, as its own render.
+pub(super) fn inline_thread(
+    view: &PrDetail,
+    weak: &WeakEntity<PrDetail>,
+    thread_id: &str,
+    origin: ReplyOrigin,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let Some(thread) = view.thread(thread_id).cloned() else {
         return div().into_any_element();
     };
     let collapsed = view.is_inline_collapsed(thread_id);
     let resolving = view.review.resolving.contains(thread_id);
-    let reply_open =
-        view.review.reply.as_ref() == Some(&(thread_id.to_owned(), ReplyOrigin::Inline));
+    let reply_open = view.review.reply.as_ref() == Some(&(thread_id.to_owned(), origin));
     let selected = view.review.selected_thread.as_deref() == Some(thread_id);
     let bodies: Vec<Markdown> = thread
         .comments
@@ -1044,10 +1068,8 @@ fn render_inline_thread(
             p,
         )
         .on_click(move |_: &ClickEvent, window, cx| {
-            weak.update(cx, |this, cx| {
-                this.toggle_reply(&tid, ReplyOrigin::Inline, window, cx)
-            })
-            .ok();
+            weak.update(cx, |this, cx| this.toggle_reply(&tid, origin, window, cx))
+                .ok();
         })
     };
     let open = (!thread.url.is_empty()).then(|| {

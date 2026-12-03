@@ -1,6 +1,9 @@
 //! The pull request detail screen and its parts.
 
 mod actions;
+pub mod ai_panels;
+#[cfg(test)]
+mod ai_tests;
 pub mod assign;
 pub mod composer;
 pub mod conversation;
@@ -9,6 +12,7 @@ mod detail_tests;
 pub mod diff_model;
 pub mod diff_pane;
 pub mod file_tree;
+pub mod findings;
 mod header;
 mod layout;
 pub mod pending_review;
@@ -18,8 +22,10 @@ pub mod rail;
 mod review_tests;
 pub mod search;
 pub mod threads;
+pub mod tour_snippet;
 pub mod view;
 pub mod viewed;
+mod walkthrough;
 
 pub use view::PrDetail;
 

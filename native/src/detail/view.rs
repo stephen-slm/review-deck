@@ -326,6 +326,8 @@ pub struct PrDetail {
     pub(super) reviewer_picker: Entity<ReviewerPicker>,
     pub(super) label_picker: Entity<LabelPicker>,
     pub(super) refresh_activity: Entity<ActivityIndicator>,
+    /// The summary, title, description, review, findings and code tour.
+    pub(super) ai: super::ai_panels::AiUi,
     generations: HashMap<Load, u64>,
     _poll: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -389,6 +391,13 @@ impl PrDetail {
             .as_deref()
             .map(DetailSettings::read)
             .unwrap_or_default();
+        let ai = super::ai_panels::AiUi::new(
+            workspace
+                .clone()
+                .map(|w| w as Arc<dyn super::ai_panels::AiBackend>),
+            window,
+            cx,
+        );
         let mut this = Self {
             state,
             core,
@@ -438,6 +447,7 @@ impl PrDetail {
             reviewer_picker,
             label_picker,
             refresh_activity: cx.new(|_| ActivityIndicator::new()),
+            ai,
             generations: HashMap::new(),
             _poll: Task::ready(()),
             _subscriptions: subscriptions,
@@ -454,6 +464,7 @@ impl PrDetail {
             this.load_files(cx);
         }
         this.check_tools(cx);
+        this.load_ai_cache(cx);
         this._poll = this.poll(cx);
         crate::views::chrome::tick_every_30s(cx);
         this
@@ -982,6 +993,7 @@ impl PrDetail {
         if self.shown_files.as_ref() == Some(&active) {
             return;
         }
+        self.reset_step_snippets();
         self.tree.update(cx, |tree, cx| {
             tree.set_files(active.iter().map(TreeFile::from_pr_file).collect(), cx)
         });
@@ -1210,6 +1222,9 @@ impl PrDetail {
 
     /// `j`/`k`: the next or previous row in Checks or Commits; elsewhere, a scroll.
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.ai_move_focus(delta, cx) {
+            return;
+        }
         let Some(rows) = self.section_rows() else {
             self.scroll(SCROLL_STEP * delta as f32, cx);
             return;
@@ -1254,6 +1269,9 @@ impl PrDetail {
 
     /// Enter: opens the selected check or commit.
     fn open_selected(&mut self, cx: &mut Context<Self>) {
+        if self.ai_open_selected(cx) {
+            return;
+        }
         if let Some(url) = self.selected_url() {
             cx.open_url(&url);
         }
@@ -1556,6 +1574,8 @@ impl Render for PrDetail {
             );
         let root = self.render_actions(root, cx);
         let root = self.render_review_actions(root, cx);
+        self.sync_ai_section();
+        let root = self.render_ai_actions(root, cx);
         self.render_body(root, window, cx)
     }
 }

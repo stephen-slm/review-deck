@@ -64,7 +64,7 @@ fn threads(t1_resolved: bool, t1_replies: Vec<Value>) -> Value {
     }}})
 }
 
-fn with_threads(harness: &Harness) {
+pub(super) fn with_threads(harness: &Harness) {
     harness
         .fake
         .on_graphql(COMMENTS, &threads(false, vec![]).to_string());
