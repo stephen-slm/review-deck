@@ -200,6 +200,14 @@ impl Root {
         focus.focus(window);
         let subscriptions = vec![
             cx.observe_window_appearance(window, |this, window, cx| this.sync_theme(window, cx)),
+            // Focus set while the window is built, before macOS makes it key, can be lost, so
+            // the first keys went nowhere until a click. Activation gives the screen focus
+            // when nothing inside it has focus yet.
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() && this.content_needs_focus(window, cx) {
+                    this.focus_content(window, cx);
+                }
+            }),
             cx.observe_in(&state, window, |this, _, window, cx| {
                 this.sync_theme(window, cx);
                 this.sync_placeholder(cx);
@@ -330,6 +338,14 @@ impl Root {
         self.overlay_return_focus = None;
         self.screen = Screen::for_route(&route, &self.state, window, cx);
         self.focus_content(window, cx);
+    }
+
+    /// Nothing in the window has focus, or only the root itself does while a screen is up.
+    fn content_needs_focus(&self, window: &Window, cx: &App) -> bool {
+        match window.focused(cx) {
+            None => true,
+            Some(focused) => focused == self.focus && self.screen.is_some(),
+        }
     }
 
     fn focus_content(&self, window: &mut Window, cx: &mut Context<Self>) {

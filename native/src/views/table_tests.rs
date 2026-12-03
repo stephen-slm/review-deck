@@ -845,3 +845,19 @@ fn escape_leaves_the_search_box(cx: &mut TestAppContext) {
     cx.update(|_, cx| assert_eq!(table.read(cx).selected(), Some(0)));
     assert_eq!(visible(&root, cx), ["plain"]);
 }
+
+/// Focus set before macOS makes the window key can be lost; activation gives the list
+/// focus again so the first `j` reaches it without a click.
+#[gpui::test]
+fn activating_the_window_focuses_the_list(cx: &mut TestAppContext) {
+    let harness = harness();
+    my_prs(&harness.search);
+    let (root, cx) = open(&harness, cx);
+    let table = table(&root, cx);
+    cx.deactivate_window();
+    cx.update(|window, _| window.blur());
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    // (The test window takes no keystrokes after a deactivation, so check the focus.)
+    assert!(cx.update(|window, cx| table.read(cx).focus_handle(cx).is_focused(window)));
+}
