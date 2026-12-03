@@ -87,7 +87,9 @@ Press `?` on any page for its shortcuts.
 | `j`/`k`, `gg`/`G` | Move, top, bottom |
 | `Shift+J`/`K` | Scroll |
 | `Enter`/`l` | Open |
-| `h`/`l`, `1`–`6` | Switch tab or section |
+| `1`–`4` | PR page: Walkthrough, Files, Conversation, AI review |
+| `5`/`6`, `7`/`8` | PR page: Checks, Commits; code tour, Activity |
+| `h`/`l` | Switch tab or section |
 | `n`/`N` | Next / previous page |
 | `/` | Search |
 | `R` | Refresh |

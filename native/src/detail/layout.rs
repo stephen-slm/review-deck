@@ -248,14 +248,14 @@ impl PrDetail {
                     AppIcon::Sparkles.path(),
                     "AI review & tour",
                     None,
-                    "6",
+                    "4",
                 ),
                 CentreTab::Files => (
                     "centre-files",
                     AppIcon::FileCode.path(),
                     "Files",
                     files,
-                    "4",
+                    "2",
                 ),
                 CentreTab::Conversation => (
                     "centre-conversation",

@@ -85,12 +85,13 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("c", CopyPr, detail),
         KeyBinding::new("h", PreviousSection, detail),
         KeyBinding::new("l", NextSection, detail),
+        // The centre tabs in order on 1-4, then the rail's Checks and Commits.
         KeyBinding::new("1", FocusDescription, detail),
-        KeyBinding::new("2", FocusChecks, detail),
+        KeyBinding::new("2", FocusFiles, detail),
         KeyBinding::new("3", FocusConversation, detail),
-        KeyBinding::new("4", FocusFiles, detail),
-        KeyBinding::new("5", FocusCommits, detail),
-        KeyBinding::new("6", FocusAi, detail),
+        KeyBinding::new("4", FocusAi, detail),
+        KeyBinding::new("5", FocusChecks, detail),
+        KeyBinding::new("6", FocusCommits, detail),
         KeyBinding::new("7", FocusTour, detail),
         KeyBinding::new("8", FocusActivity, detail),
         KeyBinding::new("shift-j", ScrollDown, detail),
@@ -112,7 +113,8 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// The page's tabs, now places to focus: `1`-`6` and `h`/`l` move between them.
+/// Places to focus: `1`-`4` are the centre tabs, `5`/`6` the rail's Checks and Commits;
+/// `h`/`l` cycle through them in that order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     /// The walkthrough: PR description and reviews (Task 15 adds the AI walkthrough).
@@ -127,13 +129,14 @@ pub enum Section {
 }
 
 impl Section {
+    /// `h`/`l` order: the centre tabs as shown, then the rail.
     pub const ALL: [Self; 6] = [
         Self::Description,
-        Self::Checks,
-        Self::Conversation,
         Self::Files,
-        Self::Commits,
+        Self::Conversation,
         Self::Ai,
+        Self::Checks,
+        Self::Commits,
     ];
 
     fn index(self) -> usize {
@@ -155,9 +158,9 @@ pub enum CentreTab {
 impl CentreTab {
     pub const ALL: [CentreTab; 4] = [
         CentreTab::Walkthrough,
-        CentreTab::Ai,
         CentreTab::Files,
         CentreTab::Conversation,
+        CentreTab::Ai,
     ];
 
     /// The section the tab focuses.

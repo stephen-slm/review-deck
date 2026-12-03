@@ -247,7 +247,9 @@ pub fn open_terminal(dir: &str) -> Result<()> {
     }
 }
 
-/// The AppleScript that opens an iTerm2 window at `dir`. The path is single-quoted for
+/// The AppleScript that opens an iTerm2 window at `dir`. iTerm2 is addressed by bundle ID:
+/// `application "iTerm2"` (Go's form) fails to compile its terms on current installs
+/// ("A class name can't go after this identifier", -2740). The path is single-quoted for
 /// the shell, then the command is escaped as an AppleScript string literal (`\` and
 /// `"`); Go skipped the second step, which broke paths with `'`, `"` or `\`.
 pub(crate) fn iterm2_script(dir: &str) -> String {
@@ -255,7 +257,7 @@ pub(crate) fn iterm2_script(dir: &str) -> String {
     let command = format!("cd '{shell_quoted}' && exec $SHELL");
     let literal = command.replace('\\', "\\\\").replace('"', "\\\"");
     format!(
-        r#"tell application "iTerm2" to create window with default profile command "{literal}""#
+        r#"tell application id "com.googlecode.iterm2" to create window with default profile command "{literal}""#
     )
 }
 
@@ -467,11 +469,32 @@ mod tests {
     fn iterm2_script_escapes_quotes() {
         assert_eq!(
             iterm2_script("/tmp/plain"),
-            r#"tell application "iTerm2" to create window with default profile command "cd '/tmp/plain' && exec $SHELL""#
+            r#"tell application id "com.googlecode.iterm2" to create window with default profile command "cd '/tmp/plain' && exec $SHELL""#
         );
         assert_eq!(
             iterm2_script(r#"/tmp/it's "q" \b"#),
-            r#"tell application "iTerm2" to create window with default profile command "cd '/tmp/it'\\''s \"q\" \\b' && exec $SHELL""#
+            r#"tell application id "com.googlecode.iterm2" to create window with default profile command "cd '/tmp/it'\\''s \"q\" \\b' && exec $SHELL""#
+        );
+    }
+
+    /// The whole script compiles against the installed iTerm2's terms (without running).
+    #[test]
+    fn iterm2_script_compiles() {
+        if look_path("osacompile").is_none() || !Path::new("/Applications/iTerm.app").exists() {
+            return;
+        }
+        let out_dir = tempfile::tempdir().unwrap();
+        let out = Command::new("osacompile")
+            .arg("-o")
+            .arg(out_dir.path().join("t.scpt"))
+            .arg("-e")
+            .arg(iterm2_script("/tmp"))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
         );
     }
 

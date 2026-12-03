@@ -69,11 +69,9 @@ pub const REVIEW_REQUEST_HINTS: &[Hint] = &[hint("x", "hide review request")];
 pub const MY_PRS_HINTS: &[Hint] = &[hint("1/2", "Open / Recently Merged tab")];
 
 pub const DETAIL_HINTS: &[Hint] = &[
-    hint("1", "Walkthrough tab"),
-    hint("2/5", "checks / commits in the rail"),
-    hint("3/8", "Conversation: comments / activity"),
-    hint("4", "Files tab"),
-    hint("6/7", "AI review / code tour"),
+    hint("1-4", "Walkthrough / Files / Conversation / AI review"),
+    hint("5/6", "checks / commits in the rail"),
+    hint("7/8", "code tour / activity"),
     hint("h/l", "prev/next tab"),
     hint("j/k", "scroll / navigate items"),
     hint("Space", "toggle expand file"),
@@ -320,9 +318,12 @@ mod tests {
     #[test]
     fn hint_lists_match_the_web_overlay() {
         assert_eq!(LIST_HINTS.len(), 13);
-        // The web overlay's one "1-6 switch tab" is five lines for the tabs and rail.
-        assert_eq!(DETAIL_HINTS.len(), 23);
-        assert_eq!(DETAIL_HINTS[0], hint("1", "Walkthrough tab"));
+        // The web overlay's one "1-6 switch tab" is three lines for the tabs and rail.
+        assert_eq!(DETAIL_HINTS.len(), 21);
+        assert_eq!(
+            DETAIL_HINTS[0],
+            hint("1-4", "Walkthrough / Files / Conversation / AI review")
+        );
         assert_eq!(GLOBAL_HINTS[0], hint("\u{2318}K", "command palette"));
         assert_eq!(REVIEW_REQUEST_HINTS, [hint("x", "hide review request")]);
         assert_eq!(

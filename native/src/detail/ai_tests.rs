@@ -392,7 +392,7 @@ fn generation_is_offered_only_with_a_clone_and_tools(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(fake.calls().is_empty());
     assert!(!cx.update(|_, cx| view.read(cx).can_generate()));
-    cx.simulate_keystrokes("6");
+    cx.simulate_keystrokes("4");
     assert!(rendered(cx, "ai-tool-gate"));
     assert!(rendered(cx, "install-codex"));
 }
@@ -419,7 +419,7 @@ fn legacy_markdown_review_renders_as_markdown(cx: &mut TestAppContext) {
     );
     assert!(rendered(cx, "walkthrough-markdown"));
     assert!(cx.update(|_, cx| view.read(cx).block_layout()).is_empty());
-    cx.simulate_keystrokes("6");
+    cx.simulate_keystrokes("4");
     assert_eq!(
         cx.update(|_, cx| view.read(cx).walkthrough_view()),
         WalkthroughView::Ai
@@ -479,7 +479,7 @@ fn stale_and_foreign_events_are_dropped(cx: &mut TestAppContext) {
     let review = cx.update(|_, cx| view.read(cx).ai().review.clone());
     assert!(!review.running && review.result.is_none());
     assert_eq!(review.error.as_deref(), Some("cancelled"));
-    cx.simulate_keystrokes("6");
+    cx.simulate_keystrokes("4");
     assert!(rendered(cx, "ai-review-retry"));
 
     // A start since then drops the old run's late events.
@@ -536,7 +536,7 @@ fn expanding_a_step_in_a_shrunken_file_does_not_panic(cx: &mut TestAppContext) {
     );
     let fake = FakeAi::with_review(STRUCTURED).with_tour(&tour_json(1, 11, 13));
     let (_, view, cx) = open(&harness, fake, cx);
-    cx.simulate_keystrokes("6");
+    cx.simulate_keystrokes("4");
     cx.run_until_parked();
     assert!(rendered(cx, "tour-step-snippet-0"));
     for how in [
@@ -559,7 +559,7 @@ fn sidebar_step_scrolls_its_own_row_to_the_top(cx: &mut TestAppContext) {
     let harness = harness();
     let fake = FakeAi::with_review(STRUCTURED).with_tour(&tour_json(8, 11, 13));
     let (_, view, cx) = open(&harness, fake, cx);
-    cx.simulate_keystrokes("6");
+    cx.simulate_keystrokes("4");
     cx.run_until_parked();
 
     for (step, selector) in [(0, "tour-step-0"), (3, "tour-step-3")] {
@@ -633,7 +633,7 @@ fn enter_on_the_ai_tab_starts_the_tour_once_the_review_is_done(cx: &mut TestAppC
     let harness = harness();
     let fake = FakeAi::with_review(STRUCTURED);
     let (_, view, cx) = open(&harness, fake.clone(), cx);
-    cx.simulate_keystrokes("6");
+    cx.simulate_keystrokes("4");
     cx.run_until_parked();
     assert_eq!(
         cx.update(|_, cx| view.read(cx).ai_enter_target()),
@@ -651,7 +651,7 @@ fn a_diff_comment_after_a_tour_comment_opens_in_the_diff(cx: &mut TestAppContext
     let harness = harness();
     let fake = FakeAi::with_review(STRUCTURED).with_tour(&tour_json(1, 11, 13));
     let (_, view, cx) = open(&harness, fake, cx);
-    cx.simulate_keystrokes("6");
+    cx.simulate_keystrokes("4");
     cx.run_until_parked();
     let in_diff = |view: &Entity<PrDetail>, cx: &mut VisualTestContext| {
         cx.update(|_, cx| view.read(cx).block_layout())
@@ -687,7 +687,7 @@ fn a_reply_opened_in_the_tour_stays_in_the_tour(cx: &mut TestAppContext) {
     super::review_tests::with_threads(&harness);
     let fake = FakeAi::with_review(STRUCTURED).with_tour(&tour_json(1, 11, 13));
     let (_, view, cx) = open(&harness, fake, cx);
-    cx.simulate_keystrokes("6");
+    cx.simulate_keystrokes("4");
     cx.run_until_parked();
     // The snippet draws T1 (head line 12) from the page's own render.
     assert!(rendered(cx, "tour-step-snippet-0"));
@@ -726,7 +726,7 @@ fn key_7_opens_the_code_tour_and_enter_starts_it(cx: &mut TestAppContext) {
     assert_eq!(fake.calls(), ["start Tour acme/app#7 PR_1 feat-x"]);
 
     // Key 6 is the review again.
-    cx.simulate_keystrokes("6");
+    cx.simulate_keystrokes("4");
     assert!(!cx.update(|_, cx| view.read(cx).ai().tour_focus));
     assert_eq!(
         cx.update(|_, cx| view.read(cx).ai_enter_target()),
@@ -816,9 +816,33 @@ fn the_centre_tabs_fill_the_column_and_follow_the_number_keys(cx: &mut TestAppCo
         "the walkthrough fills the column: {body:?} in {viewport:?}"
     );
 
+    // The tabs sit in key order: Walkthrough, Files, Conversation, AI review.
+    let lefts: Vec<_> = [
+        "centre-walkthrough",
+        "centre-files",
+        "centre-conversation",
+        "centre-ai",
+    ]
+    .map(|id| cx.debug_bounds(id).unwrap().left())
+    .to_vec();
+    assert!(lefts.windows(2).all(|w| w[0] < w[1]), "{lefts:?}");
+    // l walks them in the same order, then the rail.
+    for section in [
+        Section::Files,
+        Section::Conversation,
+        Section::Ai,
+        Section::Checks,
+        Section::Commits,
+        Section::Description,
+    ] {
+        cx.simulate_keystrokes("l");
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| view.read(cx).section()), section);
+    }
+
     for (key, tab, section) in [
-        ("4", CentreTab::Files, Section::Files),
-        ("6", CentreTab::Ai, Section::Ai),
+        ("2", CentreTab::Files, Section::Files),
+        ("4", CentreTab::Ai, Section::Ai),
         ("3", CentreTab::Conversation, Section::Conversation),
         ("7", CentreTab::Ai, Section::Ai),
         ("8", CentreTab::Conversation, Section::Conversation),
@@ -828,10 +852,10 @@ fn the_centre_tabs_fill_the_column_and_follow_the_number_keys(cx: &mut TestAppCo
         cx.run_until_parked();
         assert_eq!(at(&view, cx), (tab, section), "key {key}");
     }
-    // 2 and 5 focus the rail and leave the tab.
-    cx.simulate_keystrokes("2");
-    assert_eq!(at(&view, cx), (CentreTab::Walkthrough, Section::Checks));
+    // 5 and 6 focus the rail and leave the tab.
     cx.simulate_keystrokes("5");
+    assert_eq!(at(&view, cx), (CentreTab::Walkthrough, Section::Checks));
+    cx.simulate_keystrokes("6");
     assert_eq!(at(&view, cx), (CentreTab::Walkthrough, Section::Commits));
 
     click(cx, "centre-files");

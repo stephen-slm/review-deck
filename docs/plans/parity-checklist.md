@@ -115,7 +115,7 @@ Paths are relative to `native/src`, and core paths are in brackets.
 |---|---|---|
 | [x] | Cmd+K | palette.rs |
 | [x] | Cmd+1..5 | app.rs (Cmd+1–4; Cmd+5 had no route in React) |
-| [x] | 1..8 | views/my_prs.rs 1–2, views/settings.rs 1–3, detail/view.rs 1–6 |
+| [x] | 1..8 | views/my_prs.rs 1–2, views/settings.rs 1–3, detail/view.rs 1–8 (1–4 centre tabs, 5/6 rail, 7 tour, 8 activity) |
 | [x] | Escape | views/table.rs, detail/view.rs, palette, overlays |
 | [x] | ? | views/shortcuts.rs |
 | [x] | ` | views/debug_panel.rs |
@@ -169,9 +169,10 @@ the detail tabs, the structured AI review and dropping AI events for another PR 
   rail. The centre column's tabs, each filling the column, are Walkthrough (React's
   Description, with the AI summary, title and description panels and the AI walkthrough),
   AI review & tour (React's AI Review and Code Tour on one tab), Files and Conversation
-  (React's Comments, with Activity as a view in it). Keys 1-8 still select React's tabs:
-  1 Walkthrough, 3 Conversation's comments, 4 Files, 6 AI review, 7 the AI tab at the code
-  tour, 8 Conversation's Activity, and 2 and 5 focus Checks and Commits in the rail.
+  (React's Comments, with Activity as a view in it). They run in the order the user asked
+  for, Walkthrough, Files, Conversation, AI review, on keys 1-4. 5 and 6 focus Checks and
+  Commits in the rail, 7 opens the code tour and 8 Conversation's Activity. React's keys
+  were 1 Description, 2 Checks, 3 Comments, 4 Files, 5 Commits, 6 AI Review.
 - **Structured AI review.** Codex returns JSON (`--output-schema`), shown as summary,
   cohorts and inline finding cards. Markdown reviews cached by the Go app still render.
 - **Merge is always squash**, as the React detail page did. The method chooser is gone.

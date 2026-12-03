@@ -488,7 +488,7 @@ fn checks_and_commits_rows_select_with_j_k_and_open(cx: &mut TestAppContext) {
     let harness = harness();
     let (_root, view, cx) = open_detail(&harness, cx);
 
-    cx.simulate_keystrokes("2");
+    cx.simulate_keystrokes("5");
     assert_eq!(cx.update(|_, cx| view.read(cx).section()), Section::Checks);
     // Failed checks sort first.
     cx.simulate_keystrokes("j enter");
@@ -499,7 +499,7 @@ fn checks_and_commits_rows_select_with_j_k_and_open(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("j enter");
     assert_eq!(cx.opened_url().as_deref(), Some("https://ci.example/lint"));
 
-    cx.simulate_keystrokes("5");
+    cx.simulate_keystrokes("6");
     assert_eq!(cx.update(|_, cx| view.read(cx).section()), Section::Commits);
     // No row yet: o opens the PR.
     cx.simulate_keystrokes("o");
@@ -525,7 +525,7 @@ fn gg_and_shift_g_jump_to_the_first_and_last_row(cx: &mut TestAppContext) {
     let harness = harness();
     let (_root, view, cx) = open_detail(&harness, cx);
 
-    cx.simulate_keystrokes("2 shift-g enter");
+    cx.simulate_keystrokes("5 shift-g enter");
     assert_eq!(cx.opened_url().as_deref(), Some("https://ci.example/lint"));
     cx.simulate_keystrokes("g g enter");
     assert_eq!(cx.opened_url().as_deref(), Some("https://ci.example/test"));
