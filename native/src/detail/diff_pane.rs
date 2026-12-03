@@ -454,6 +454,23 @@ impl DiffPane {
         self.rebuild(cx);
     }
 
+    /// Re-reads the viewed marks, which change when the store learns the PR's head. Files
+    /// newly marked fold, as on install.
+    pub fn reload_viewed(&mut self, cx: &mut Context<Self>) {
+        let viewed = self.viewed_store.viewed();
+        if viewed == self.viewed {
+            return;
+        }
+        if let Some(seen) = &self.seen_viewed {
+            for path in viewed.difference(seen) {
+                self.expanded.remove(path);
+            }
+            self.seen_viewed = Some(viewed.clone());
+        }
+        self.viewed = viewed;
+        self.rebuild(cx);
+    }
+
     /// Forgets per-PR state before another pull request's files arrive: expanded and viewed
     /// files, blocks and the selection. The next [`Self::set_files`] auto-expands again.
     pub fn reset_for_pr(&mut self, viewed_store: Arc<dyn ViewedStore>, cx: &mut Context<Self>) {

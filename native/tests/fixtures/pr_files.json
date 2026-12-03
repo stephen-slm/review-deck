@@ -30,7 +30,7 @@
     "deletions": 0,
     "changes": 0,
     "patch": "",
-    "previous_filename": "docs/old-guide.md"
+    "previousFilename": "docs/old-guide.md"
   },
   {
     "filename": "docs/setup.md",
@@ -38,7 +38,7 @@
     "additions": 1,
     "deletions": 1,
     "changes": 2,
-    "previous_filename": "docs/install.md",
+    "previousFilename": "docs/install.md",
     "patch": "@@ -1,3 +1,3 @@\n-# Install\n+# Setup\n \n Run `make build`."
   },
   {

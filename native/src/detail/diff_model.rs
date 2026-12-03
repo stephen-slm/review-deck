@@ -622,6 +622,35 @@ pub fn items(hunks: &[Hunk], expansion: &Expansion, total_lines: Option<u32>) ->
 mod tests {
     use super::*;
 
+    #[test]
+    fn fixture_covers_every_kind_of_file() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pr_files.json");
+        let files: Vec<PrFile> =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let diffs: Vec<_> = files.iter().map(FileDiff::from_pr_file).collect();
+        let body = |name: &str| diffs.iter().find(|diff| diff.path == name).unwrap();
+        assert_eq!(body("native/src/detail/example.rs").hunks.len(), 2);
+        assert_eq!(
+            body("native/src/detail/example.rs").hunks[0].section,
+            "impl Example {"
+        );
+        assert_eq!(body("frontend/src/App.tsx").status, FileStatus::Added);
+        assert_eq!(body("docs/guide.md").body, Body::Unchanged);
+        assert_eq!(
+            body("docs/setup.md").renamed_from(),
+            Some("docs/install.md")
+        );
+        assert_eq!(body("assets/logo.png").body, Body::Binary);
+        assert_eq!(body("generated/schema.rs").body, Body::TooLarge);
+        assert!(
+            body("config/settings.json").hunks[0]
+                .lines
+                .iter()
+                .any(|line| line.kind == LineKind::NoNewline)
+        );
+    }
+
     fn pr_file(status: &str, patch: &str) -> PrFile {
         PrFile {
             filename: "src/lib.rs".into(),

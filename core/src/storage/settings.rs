@@ -34,6 +34,19 @@ impl Db {
         Ok(())
     }
 
+    /// Every `(key, value)` whose key starts with `prefix`, in key order.
+    pub fn settings_with_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>> {
+        // `substr` rather than LIKE, so `_` and `%` in the prefix match literally.
+        self.with_conn(|c| {
+            let mut stmt = c.prepare(
+                "SELECT key, value FROM settings WHERE substr(key, 1, length(?1)) = ?1 ORDER BY key",
+            )?;
+            let rows = stmt.query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect()
+        })
+        .with_context(|| format!("list settings {prefix:?}"))
+    }
+
     /// Enabled tracked organizations.
     pub fn get_tracked_orgs(&self) -> Result<Vec<String>> {
         self.with_conn(|c| {
@@ -80,6 +93,22 @@ mod tests {
         assert_eq!(db.get_setting("theme").unwrap().as_deref(), Some("light"));
         db.delete_setting("theme").unwrap();
         assert_eq!(db.get_setting("theme").unwrap(), None);
+    }
+
+    #[test]
+    fn settings_list_by_literal_prefix() {
+        let db = test_db();
+        db.set_setting("viewed_files:PR_2", "b").unwrap();
+        db.set_setting("viewed_files:PR_1", "a").unwrap();
+        db.set_setting("viewedXfiles:PR_3", "c").unwrap();
+        db.set_setting("theme", "dark").unwrap();
+        assert_eq!(
+            db.settings_with_prefix("viewed_files:").unwrap(),
+            [
+                ("viewed_files:PR_1".to_string(), "a".to_string()),
+                ("viewed_files:PR_2".to_string(), "b".to_string())
+            ]
+        );
     }
 
     #[test]

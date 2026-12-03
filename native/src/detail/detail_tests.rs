@@ -1,0 +1,855 @@
+//! The detail screen driven through the window, with a core on `FakeTransport`.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext};
+use review_deck_core::github::Transport;
+use review_deck_core::github::fake::{FakeTransport, json_response};
+use review_deck_core::services::Core;
+use review_deck_core::storage::Db;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+use super::view::{Overlay, PrDetail, Section};
+use crate::app::{Root, Screen};
+use crate::route::Route;
+use crate::state::AppState;
+use crate::ui::toast::ToastKind;
+
+const VIEWER: &str = r#"{"data":{"viewer":{"login":"octocat","name":"Mona","avatarUrl":""}}}"#;
+const NODE: &str = "PR_1";
+
+struct Harness {
+    _dir: TempDir,
+    core: Arc<Core>,
+    fake: FakeTransport,
+}
+
+fn pr_node(title: &str, head: &str) -> Value {
+    json!({
+        "id": NODE,
+        "number": 7,
+        "title": title,
+        "url": "https://github.com/acme/app/pull/7",
+        "state": "OPEN",
+        "body": "Adds **things**.",
+        "mergeable": "MERGEABLE",
+        "reviewDecision": "APPROVED",
+        "baseRefName": "main",
+        "headRefName": "feat-x",
+        "headRefOid": head,
+        "additions": 3,
+        "deletions": 1,
+        "changedFiles": 1,
+        "author": {"login": "bob", "avatarUrl": ""},
+        "repository": {"name": "app", "owner": {"login": "acme"}},
+        "createdAt": "2026-11-01T00:00:00Z",
+        "updatedAt": "2026-11-20T00:00:00Z",
+        "reviews": {"nodes": [{
+            "id": "RV_1",
+            "author": {"login": "octocat", "avatarUrl": ""},
+            "state": "COMMENTED",
+            "body": "",
+            "submittedAt": "2026-11-10T00:00:00Z",
+            "commit": {"oid": "base1"}
+        }]},
+    })
+}
+
+fn set_pr(fake: &FakeTransport, title: &str, head: &str) {
+    set_pr_node(fake, pr_node(title, head));
+}
+
+fn set_pr_node(fake: &FakeTransport, node: Value) {
+    fake.on_graphql(
+        "pullRequest(number: $number)",
+        &json!({"data": {"repository": {"pullRequest": node}}}).to_string(),
+    );
+    fake.on_graphql(
+        "node(id: $id){... on PullRequest{id,number",
+        &json!({"data": {"node": node}}).to_string(),
+    );
+}
+
+fn harness() -> Harness {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeTransport::new();
+    let transport = fake.clone();
+    let db = Db::open(dir.path().join("reviewdeck.db")).unwrap();
+    let core = Core::open_with(db, move |_: &str| {
+        Ok(Arc::new(transport.clone()) as Arc<dyn Transport>)
+    })
+    .unwrap();
+    fake.on_graphql("{viewer{", VIEWER);
+    core.auth().login("tok").unwrap();
+    // Every list search finds the PR, so the lists hold it before the detail opens.
+    let mut listed = pr_node("Listed title", "head1");
+    listed["commits"] = json!({"totalCount": 1, "nodes": []});
+    fake.on_graphql(
+        "search(",
+        &json!({"data": {"search": {
+            "issueCount": 1,
+            "pageInfo": {"hasNextPage": false, "endCursor": ""},
+            "nodes": [listed],
+        }}})
+        .to_string(),
+    );
+    set_pr(&fake, "Fresh title", "head1");
+    fake.on_graphql(
+        "checkSuites",
+        &json!({"data": {"node": {"commits": {"nodes": [{"commit": {"checkSuites": {"nodes": [
+            {"checkRuns": {"nodes": [
+                {"name": "lint", "status": "COMPLETED", "conclusion": "SUCCESS",
+                 "detailsUrl": "https://ci.example/lint"},
+                {"name": "test", "status": "COMPLETED", "conclusion": "FAILURE",
+                 "detailsUrl": "https://ci.example/test"}
+            ]}}
+        ]}}}]}}}})
+        .to_string(),
+    );
+    fake.on_graphql(
+        "commits(first: 250)",
+        &json!({"data": {"node": {"commits": {"nodes": [
+            {"commit": {"oid": "aaaaaaa1", "messageHeadline": "first", "message": "first",
+                "additions": 1, "deletions": 0, "committedDate": "2026-11-02T00:00:00Z",
+                "author": {"name": "Bob", "user": {"login": "bob", "avatarUrl": ""}}}},
+            {"commit": {"oid": "bbbbbbb2", "messageHeadline": "second", "message": "second",
+                "additions": 2, "deletions": 1, "committedDate": "2026-11-03T00:00:00Z",
+                "author": {"name": "Bob", "user": {"login": "bob", "avatarUrl": ""}}}}
+        ]}}}})
+        .to_string(),
+    );
+    fake.on_graphql(
+        "reviewThreads(first: 100)",
+        r#"{"data":{"node":{"comments":{"nodes":[]},"reviewThreads":{"nodes":[]}}}}"#,
+    );
+    fake.on_get(
+        "/pulls/7/files",
+        json_response(
+            &json!([{
+                "filename": "src/a.rs", "status": "modified", "additions": 1, "deletions": 0,
+                "changes": 1, "patch": "@@ -11,2 +11,3 @@\n a\n+b\n c"
+            }])
+            .to_string(),
+        ),
+    );
+    Harness {
+        _dir: dir,
+        core: Arc::new(core),
+        fake,
+    }
+}
+
+fn open<'a>(
+    harness: &Harness,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Root>, &'a mut VisualTestContext) {
+    cx.update(crate::initialize_ui);
+    let slot = Rc::new(RefCell::new(None));
+    let root_slot = slot.clone();
+    let core = harness.core.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let state = cx.new(|_| AppState::with_core(core));
+        let root = cx.new(|cx| Root::new(state, window, cx));
+        *root_slot.borrow_mut() = Some(root.clone());
+        gpui_component::Root::new(root, window, cx)
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let root = slot.borrow().clone().unwrap();
+    (root, cx)
+}
+
+fn state(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<AppState> {
+    cx.update(|_, cx| root.read(cx).state().clone())
+}
+
+/// Opens the detail route without letting background work run.
+fn navigate_detail(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<PrDetail> {
+    let state = state(root, cx);
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.navigate(
+                Route::Detail {
+                    node_id: NODE.into(),
+                },
+                cx,
+            )
+        })
+    });
+    detail(root, cx)
+}
+
+fn detail(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<PrDetail> {
+    cx.update(|_, cx| match root.read(cx).screen() {
+        Some(Screen::Detail(view, _)) => view.clone(),
+        _ => panic!("the detail screen is not open"),
+    })
+}
+
+fn open_detail<'a>(
+    harness: &Harness,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Root>, Entity<PrDetail>, &'a mut VisualTestContext) {
+    let (root, cx) = open(harness, cx);
+    let view = navigate_detail(&root, cx);
+    cx.run_until_parked();
+    (root, view, cx)
+}
+
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is not rendered"));
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn calls(harness: &Harness, pattern: &str) -> Vec<Value> {
+    harness
+        .fake
+        .graphql_calls()
+        .into_iter()
+        .filter(|call| call.query.contains(pattern))
+        .map(|call| call.variables.unwrap_or_default())
+        .collect()
+}
+
+fn toasts(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<(String, ToastKind)> {
+    let state = state(root, cx);
+    cx.update(|_, cx| {
+        state
+            .read(cx)
+            .toasts
+            .items()
+            .iter()
+            .map(|t| (t.message.to_string(), t.kind))
+            .collect()
+    })
+}
+
+fn title(view: &Entity<PrDetail>, cx: &mut VisualTestContext) -> String {
+    cx.update(|_, cx| view.read(cx).pull_request().unwrap().title.clone())
+}
+
+#[gpui::test]
+fn detail_renders_the_listed_pr_then_refreshes_everything(cx: &mut TestAppContext) {
+    let harness = harness();
+    let (root, cx) = open(&harness, cx);
+    let state = state(&root, cx);
+    assert!(cx.update(|_, cx| state.read(cx).find_pr(NODE).is_some()));
+
+    let view = navigate_detail(&root, cx);
+    assert_eq!(
+        title(&view, cx),
+        "Listed title",
+        "renders at once from the lists"
+    );
+    cx.run_until_parked();
+
+    assert_eq!(title(&view, cx), "Fresh title");
+    assert!(cx.debug_bounds("detail-header").is_some());
+    assert!(cx.debug_bounds("detail-rail").is_some());
+    cx.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.check_runs().unwrap().len(), 2);
+        let commits: Vec<_> = view
+            .pr_commits()
+            .unwrap()
+            .iter()
+            .map(|c| c.oid.as_str())
+            .collect();
+        assert_eq!(commits, ["bbbbbbb2", "aaaaaaa1"], "newest first");
+        assert!(view.comments().is_some());
+        assert_eq!(view.file_tree().read(cx).rows().len(), 2);
+    });
+    // The fast path refetches by owner, repo and number.
+    assert_eq!(calls(&harness, "pullRequest(number: $number)").len(), 1);
+
+    // The periodic refresh reloads the PR and the checks; with `updatedAt` and the head
+    // unchanged, files, commits and comments stay.
+    let files = |harness: &Harness| {
+        harness
+            .fake
+            .get_calls()
+            .iter()
+            .filter(|(url, _)| url.contains("/pulls/7/files"))
+            .count()
+    };
+    set_pr(&harness.fake, "Polled title", "head1");
+    let interval = cx.update(|_, cx| view.read(cx).refresh_interval());
+    let tick = Duration::from_secs(interval) + Duration::from_millis(10);
+    cx.executor().advance_clock(tick);
+    cx.run_until_parked();
+    assert_eq!(title(&view, cx), "Polled title");
+    assert_eq!(calls(&harness, "checkSuites").len(), 2);
+    assert_eq!(calls(&harness, "commits(first: 250)").len(), 1);
+    assert_eq!(calls(&harness, "reviewThreads(first: 100)").len(), 1);
+    assert_eq!(files(&harness), 1);
+
+    // A changed PR reloads everything.
+    let mut node = pr_node("Updated title", "head1");
+    node["updatedAt"] = json!("2026-11-21T00:00:00Z");
+    set_pr_node(&harness.fake, node);
+    cx.executor().advance_clock(tick);
+    cx.run_until_parked();
+    assert_eq!(calls(&harness, "checkSuites").len(), 3);
+    assert_eq!(calls(&harness, "commits(first: 250)").len(), 2);
+    assert_eq!(calls(&harness, "reviewThreads(first: 100)").len(), 2);
+    assert_eq!(files(&harness), 2);
+
+    // Escape with nothing open goes back.
+    cx.simulate_keystrokes("escape");
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).route().clone()),
+        Route::MyPrs
+    );
+}
+
+#[gpui::test]
+fn an_unknown_pr_that_fails_to_load_says_so(cx: &mut TestAppContext) {
+    let harness = harness();
+    harness.fake.on_graphql_response(
+        "node(id: $id){... on PullRequest{id,number",
+        200,
+        r#"{"errors":[{"message":"Could not resolve to a node"}]}"#,
+    );
+    let (root, cx) = open(&harness, cx);
+    let state = state(&root, cx);
+    cx.update(|_, cx| {
+        state.update(cx, |state, cx| {
+            state.navigate(
+                Route::Detail {
+                    node_id: "PR_missing".into(),
+                },
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("detail-not-found").is_some());
+    click(cx, "detail-go-back");
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).route().clone()),
+        Route::MyPrs
+    );
+}
+
+#[gpui::test]
+fn approve_disables_while_running_and_toasts_errors(cx: &mut TestAppContext) {
+    let harness = harness();
+    harness.fake.on_graphql_response(
+        "addPullRequestReview(",
+        200,
+        r#"{"errors":[{"message":"insufficient scopes"}]}"#,
+    );
+    let (root, view, cx) = open_detail(&harness, cx);
+    assert!(cx.update(|_, cx| view.read(cx).can_approve(cx)));
+
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.approve(cx);
+            assert!(view.action_state().approving);
+            assert!(!view.can_approve(cx), "disabled while running");
+            view.approve(cx);
+        })
+    });
+    cx.run_until_parked();
+
+    assert_eq!(calls(&harness, "addPullRequestReview(").len(), 1);
+    cx.update(|_, cx| {
+        let actions = view.read(cx).action_state();
+        assert!(!actions.approving && !actions.approved);
+        assert!(
+            actions
+                .approve_error
+                .as_deref()
+                .unwrap()
+                .contains("insufficient scopes")
+        );
+        assert!(view.read(cx).can_approve(cx), "re-enabled after the error");
+    });
+    assert!(cx.debug_bounds("detail-approve-error").is_some());
+    assert!(
+        toasts(&root, cx)
+            .iter()
+            .any(|(m, k)| *k == ToastKind::Error && m.contains("insufficient scopes"))
+    );
+
+    // Shift+A approves; success shows "Approved".
+    harness.fake.on_graphql(
+        "addPullRequestReview(",
+        r#"{"data":{"addPullRequestReview":{"pullRequestReview":{"id":"R1"}}}}"#,
+    );
+    cx.simulate_keystrokes("shift-a");
+    cx.run_until_parked();
+    let sent = calls(&harness, "addPullRequestReview(");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1]["input"]["event"], "APPROVE");
+    assert!(cx.update(|_, cx| view.read(cx).action_state().approved));
+    assert!(cx.debug_bounds("detail-approved").is_some());
+}
+
+#[gpui::test]
+fn request_changes_box_submits_with_cmd_enter(cx: &mut TestAppContext) {
+    let harness = harness();
+    harness.fake.on_graphql(
+        "addPullRequestReview(",
+        r#"{"data":{"addPullRequestReview":{"pullRequestReview":{"id":"R1"}}}}"#,
+    );
+    let (root, view, cx) = open_detail(&harness, cx);
+
+    cx.simulate_keystrokes("d");
+    assert_eq!(
+        cx.update(|_, cx| view.read(cx).overlay()),
+        Some(Overlay::RequestChanges)
+    );
+    // An empty body does nothing; Escape closes the box.
+    cx.simulate_keystrokes("cmd-enter");
+    assert!(calls(&harness, "addPullRequestReview(").is_empty());
+    cx.simulate_keystrokes("escape");
+    assert_eq!(cx.update(|_, cx| view.read(cx).overlay()), None);
+
+    cx.simulate_keystrokes("d");
+    cx.simulate_input("Please add tests");
+    cx.simulate_keystrokes("cmd-enter");
+    cx.run_until_parked();
+
+    let sent = calls(&harness, "addPullRequestReview(");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["input"]["event"], "REQUEST_CHANGES");
+    assert_eq!(sent[0]["input"]["body"], "Please add tests");
+    assert_eq!(cx.update(|_, cx| view.read(cx).overlay()), None);
+    assert!(
+        toasts(&root, cx)
+            .iter()
+            .any(|(m, k)| *k == ToastKind::Success && m.contains("Requested changes"))
+    );
+    // Reopened, the box starts empty.
+    cx.simulate_keystrokes("d");
+    let body = cx.update(|_, cx| view.read(cx).request_input().read(cx).value().to_string());
+    assert_eq!(body, "");
+}
+
+#[gpui::test]
+fn merge_squashes_then_goes_back(cx: &mut TestAppContext) {
+    let harness = harness();
+    harness.fake.on_graphql(
+        "mergePullRequest(",
+        r#"{"data":{"mergePullRequest":{"pullRequest":{"state":"MERGED","merged":true}}}}"#,
+    );
+    let (root, _view, cx) = open_detail(&harness, cx);
+    assert!(
+        cx.debug_bounds("detail-merge-method").is_none(),
+        "no method chooser"
+    );
+
+    cx.simulate_keystrokes("m");
+    cx.run_until_parked();
+    let sent = calls(&harness, "mergePullRequest(");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["input"]["mergeMethod"], "SQUASH");
+    let state = state(&root, cx);
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).route().clone()),
+        Route::MyPrs
+    );
+    assert!(
+        toasts(&root, cx)
+            .iter()
+            .any(|(m, _)| m.contains("Merged #7"))
+    );
+}
+
+#[gpui::test]
+fn a_refresh_asked_for_mid_refresh_runs_after_it(cx: &mut TestAppContext) {
+    let harness = harness();
+    let (_root, view, cx) = open_detail(&harness, cx);
+    let fetches = || calls(&harness, "pullRequest(number: $number)").len();
+    assert_eq!(fetches(), 1);
+
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.refresh(cx);
+            assert!(view.is_refreshing());
+            // As an action finishing while the first refresh is in flight.
+            view.refresh(cx);
+            view.refresh(cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(fetches(), 3, "the queued refresh ran once, after the first");
+    assert!(!cx.update(|_, cx| view.read(cx).is_refreshing()));
+}
+
+#[gpui::test]
+fn checks_and_commits_rows_select_with_j_k_and_open(cx: &mut TestAppContext) {
+    let harness = harness();
+    let (_root, view, cx) = open_detail(&harness, cx);
+
+    cx.simulate_keystrokes("2");
+    assert_eq!(cx.update(|_, cx| view.read(cx).section()), Section::Checks);
+    // Failed checks sort first.
+    cx.simulate_keystrokes("j enter");
+    assert_eq!(cx.opened_url().as_deref(), Some("https://ci.example/test"));
+    cx.simulate_keystrokes("j o");
+    assert_eq!(cx.opened_url().as_deref(), Some("https://ci.example/lint"));
+    // At the last row, j stays.
+    cx.simulate_keystrokes("j enter");
+    assert_eq!(cx.opened_url().as_deref(), Some("https://ci.example/lint"));
+
+    cx.simulate_keystrokes("5");
+    assert_eq!(cx.update(|_, cx| view.read(cx).section()), Section::Commits);
+    // No row yet: o opens the PR.
+    cx.simulate_keystrokes("o");
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://github.com/acme/app/pull/7")
+    );
+    cx.simulate_keystrokes("k enter");
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://github.com/acme/app/pull/7/commits/aaaaaaa1"),
+        "k from nothing selects the last (oldest) commit"
+    );
+    cx.simulate_keystrokes("k o");
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://github.com/acme/app/pull/7/commits/bbbbbbb2")
+    );
+}
+
+#[gpui::test]
+fn gg_and_shift_g_jump_to_the_first_and_last_row(cx: &mut TestAppContext) {
+    let harness = harness();
+    let (_root, view, cx) = open_detail(&harness, cx);
+
+    cx.simulate_keystrokes("2 shift-g enter");
+    assert_eq!(cx.opened_url().as_deref(), Some("https://ci.example/lint"));
+    cx.simulate_keystrokes("g g enter");
+    assert_eq!(cx.opened_url().as_deref(), Some("https://ci.example/test"));
+    assert_eq!(cx.update(|_, cx| view.read(cx).section()), Section::Checks);
+}
+
+#[gpui::test]
+fn reviewer_picker_requests_a_review(cx: &mut TestAppContext) {
+    let harness = harness();
+    harness.core.settings().add_tracked_org("acme").unwrap();
+    harness
+        .core
+        .db()
+        .upsert_org_members(
+            "acme",
+            &[
+                review_deck_core::github::models::User {
+                    node_id: "U_alice".into(),
+                    login: "alice".into(),
+                    name: "Alice".into(),
+                    avatar_url: String::new(),
+                },
+                review_deck_core::github::models::User {
+                    node_id: "U_carol".into(),
+                    login: "carol".into(),
+                    name: "Carol".into(),
+                    avatar_url: String::new(),
+                },
+            ],
+        )
+        .unwrap();
+    harness.fake.on_graphql(
+        "requestReviews(",
+        r#"{"data":{"requestReviews":{"pullRequest":{"id":"PR_1"}}}}"#,
+    );
+    let (root, view, cx) = open_detail(&harness, cx);
+
+    cx.simulate_keystrokes("a");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, cx| view.read(cx).overlay()),
+        Some(Overlay::Reviewers)
+    );
+    cx.simulate_input("car");
+    let picker = cx.update(|_, cx| view.read(cx).reviewer_picker().clone());
+    let logins: Vec<String> = cx.update(|_, cx| {
+        picker
+            .read(cx)
+            .visible(cx)
+            .into_iter()
+            .map(|u| u.login)
+            .collect()
+    });
+    assert_eq!(logins, ["carol"]);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+
+    let sent = calls(&harness, "requestReviews(");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["input"]["userIds"], json!(["U_carol"]));
+    assert_eq!(cx.update(|_, cx| view.read(cx).overlay()), None);
+    assert!(
+        toasts(&root, cx)
+            .iter()
+            .any(|(m, k)| *k == ToastKind::Success && m.contains("carol"))
+    );
+}
+
+#[gpui::test]
+fn a_draft_can_be_marked_ready(cx: &mut TestAppContext) {
+    let harness = harness();
+    let mut node = pr_node("Draft", "head1");
+    node["isDraft"] = json!(true);
+    set_pr_node(&harness.fake, node);
+    harness.fake.on_graphql(
+        "markPullRequestReadyForReview(",
+        r#"{"data":{"markPullRequestReadyForReview":{"pullRequest":{"id":"PR_1"}}}}"#,
+    );
+    let (root, view, cx) = open_detail(&harness, cx);
+    assert!(cx.update(|_, cx| view.read(cx).pull_request().unwrap().is_draft));
+    assert!(
+        !cx.update(|_, cx| view.read(cx).can_merge()),
+        "drafts cannot merge"
+    );
+
+    // The refresh after the action fetches the PR as GitHub now has it.
+    set_pr(&harness.fake, "Draft", "head1");
+    click(cx, "detail-ready");
+    let sent = calls(&harness, "markPullRequestReadyForReview(");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["input"]["pullRequestId"], NODE);
+    assert!(!cx.update(|_, cx| view.read(cx).pull_request().unwrap().is_draft));
+    assert!(
+        toasts(&root, cx)
+            .iter()
+            .any(|(m, _)| m.contains("ready for review"))
+    );
+}
+
+#[gpui::test]
+fn the_viewers_own_pr_cannot_be_approved_or_have_changes_requested(cx: &mut TestAppContext) {
+    let harness = harness();
+    let mut node = pr_node("Mine", "head1");
+    node["author"] = json!({"login": "octocat", "avatarUrl": ""});
+    set_pr_node(&harness.fake, node);
+    let (_root, view, cx) = open_detail(&harness, cx);
+    assert!(cx.update(|_, cx| view.read(cx).is_own_pr(cx)));
+    assert!(!cx.update(|_, cx| view.read(cx).can_approve(cx)));
+
+    cx.simulate_keystrokes("shift-a d");
+    cx.run_until_parked();
+    assert!(calls(&harness, "addPullRequestReview(").is_empty());
+    assert_eq!(cx.update(|_, cx| view.read(cx).overlay()), None);
+}
+
+#[gpui::test]
+fn clicking_an_open_overlays_trigger_closes_it(cx: &mut TestAppContext) {
+    let harness = harness();
+    harness.fake.on_graphql(
+        "labels(first: 100",
+        r#"{"data":{"repository":{"labels":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":""}}}}}"#,
+    );
+    let (_root, view, cx) = open_detail(&harness, cx);
+    let overlay = |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).overlay());
+
+    click(cx, "detail-assign-label");
+    assert_eq!(overlay(cx), Some(Overlay::Labels));
+    click(cx, "detail-assign-label");
+    assert_eq!(overlay(cx), None);
+    click(cx, "detail-assign-label");
+    assert_eq!(
+        overlay(cx),
+        Some(Overlay::Labels),
+        "the next click opens it again"
+    );
+    // A click elsewhere closes it, and does not swallow the next trigger click.
+    click(cx, "detail-header");
+    assert_eq!(overlay(cx), None);
+    click(cx, "detail-assign-label");
+    assert_eq!(overlay(cx), Some(Overlay::Labels));
+}
+
+#[gpui::test]
+fn label_picker_adds_and_removes_labels(cx: &mut TestAppContext) {
+    let harness = harness();
+    harness.fake.on_graphql(
+        "labels(first: 100",
+        r#"{"data":{"repository":{"labels":{"nodes":[{"id":"L1","name":"bug","color":"d73a4a"},{"id":"L2","name":"docs","color":"0075ca"}],"pageInfo":{"hasNextPage":false,"endCursor":""}}}}}"#,
+    );
+    harness.fake.on_graphql(
+        "addLabelsToLabelable(",
+        r#"{"data":{"addLabelsToLabelable":{"labelable":{"__typename":"PullRequest"}}}}"#,
+    );
+    harness.fake.on_graphql(
+        "removeLabelsFromLabelable(",
+        r#"{"data":{"removeLabelsFromLabelable":{"labelable":{"__typename":"PullRequest"}}}}"#,
+    );
+    let (_root, view, cx) = open_detail(&harness, cx);
+
+    cx.simulate_keystrokes("b");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, cx| view.read(cx).overlay()),
+        Some(Overlay::Labels)
+    );
+    // Typing filters; Enter toggles the highlighted label.
+    cx.simulate_input("bu");
+    let picker = cx.update(|_, cx| view.read(cx).label_picker().clone());
+    let names: Vec<String> = cx.update(|_, cx| {
+        picker
+            .read(cx)
+            .visible(cx)
+            .into_iter()
+            .map(|l| l.name)
+            .collect()
+    });
+    assert_eq!(names, ["bug"]);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+
+    let added = calls(&harness, "addLabelsToLabelable(");
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0]["input"]["labelIds"], json!(["L1"]));
+    let labels = |cx: &mut VisualTestContext| -> Vec<String> {
+        cx.update(|_, cx| {
+            view.read(cx)
+                .pull_request()
+                .unwrap()
+                .labels
+                .iter()
+                .map(|l| l.name.clone())
+                .collect()
+        })
+    };
+    // The refresh's PR has no labels yet; the picker's state is what GitHub now holds.
+    assert!(cx.update(|_, cx| picker.read(cx).is_applied("L1")));
+
+    click(cx, "label-option-bug");
+    let removed = calls(&harness, "removeLabelsFromLabelable(");
+    assert_eq!(removed.len(), 1);
+    assert_eq!(removed[0]["input"]["labelIds"], json!(["L1"]));
+    assert!(!cx.update(|_, cx| picker.read(cx).is_applied("L1")));
+    assert!(!labels(cx).contains(&"bug".to_string()));
+
+    cx.simulate_keystrokes("escape");
+    assert_eq!(cx.update(|_, cx| view.read(cx).overlay()), None);
+}
+
+#[gpui::test]
+fn expanding_context_fetches_head_content(cx: &mut TestAppContext) {
+    let harness = harness();
+    let content: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+    harness.fake.on_get("/contents/", json_response(&content));
+    let (_root, _view, cx) = open_detail(&harness, cx);
+
+    assert!(cx.debug_bounds("expand-trailing-0").is_none());
+    click(cx, "expand-all-0-0");
+    let fetched: Vec<_> = harness
+        .fake
+        .get_calls()
+        .into_iter()
+        .filter(|(url, _)| url.contains("/contents/"))
+        .collect();
+    assert_eq!(fetched.len(), 1);
+    assert!(fetched[0].0.contains("src/a.rs") && fetched[0].0.contains("ref=head1"));
+    // With the content known, the lines after the last hunk can be shown too.
+    assert!(cx.debug_bounds("expand-trailing-0").is_some());
+}
+
+#[gpui::test]
+fn viewed_marks_persist_per_head(cx: &mut TestAppContext) {
+    let harness = harness();
+    let (root, view, cx) = open_detail(&harness, cx);
+    let pane = cx.update(|_, cx| view.read(cx).diff_pane().clone());
+    cx.update(|_, cx| pane.update(cx, |pane, cx| pane.toggle_viewed("src/a.rs", cx)));
+    let stored = harness
+        .core
+        .settings()
+        .get_setting(&super::viewed::setting_key(NODE))
+        .unwrap()
+        .unwrap();
+    assert!(stored.contains("head1") && stored.contains("src/a.rs"));
+
+    // Reopening the PR keeps the mark.
+    cx.simulate_keystrokes("escape");
+    let view = navigate_detail(&root, cx);
+    cx.run_until_parked();
+    let pane = cx.update(|_, cx| view.read(cx).diff_pane().clone());
+    assert!(cx.update(|_, cx| pane.read(cx).is_viewed("src/a.rs")));
+
+    // A new push starts unviewed.
+    set_pr(&harness.fake, "Fresh title", "head2");
+    cx.simulate_keystrokes("shift-r");
+    cx.run_until_parked();
+    assert!(!cx.update(|_, cx| pane.read(cx).is_viewed("src/a.rs")));
+}
+
+#[gpui::test]
+fn since_last_review_shows_the_comparison(cx: &mut TestAppContext) {
+    let harness = harness();
+    harness.fake.on_get(
+        "/compare/base1...head1",
+        json_response(
+            &json!({"files": [
+                {"filename": "src/b.rs", "status": "added", "additions": 1, "deletions": 0,
+                 "changes": 1, "patch": "@@ -0,0 +1 @@\n+x"}
+            ]})
+            .to_string(),
+        ),
+    );
+    let (_root, view, cx) = open_detail(&harness, cx);
+    let rows = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| view.read(cx).file_tree().read(cx).rows().len())
+    };
+    assert_eq!(rows(cx), 2);
+    click(cx, "since-last-review");
+    let compared = harness
+        .fake
+        .get_calls()
+        .into_iter()
+        .any(|(url, _)| url.contains("/compare/base1...head1"));
+    assert!(compared);
+    let paths = |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).shown_paths());
+    assert_eq!(paths(cx), ["src/b.rs"]);
+    click(cx, "since-last-review");
+    assert_eq!(paths(cx), ["src/a.rs"]);
+}
+
+#[gpui::test]
+fn a_stale_list_copy_keeps_the_marks_of_the_fetched_head(cx: &mut TestAppContext) {
+    let harness = harness();
+    // The lists hold the PR at an older head than GitHub now has.
+    let mut listed = pr_node("Listed title", "head0");
+    listed["commits"] = json!({"totalCount": 1, "nodes": []});
+    harness.fake.on_graphql(
+        "search(",
+        &json!({"data": {"search": {
+            "issueCount": 1,
+            "pageInfo": {"hasNextPage": false, "endCursor": ""},
+            "nodes": [listed],
+        }}})
+        .to_string(),
+    );
+    let key = super::viewed::setting_key(NODE);
+    let stored =
+        json!({"head": "head1", "paths": ["src/a.rs"], "savedAt": chrono::Utc::now().timestamp()});
+    harness
+        .core
+        .settings()
+        .set_setting(&key, &stored.to_string())
+        .unwrap();
+
+    let (root, cx) = open(&harness, cx);
+    let view = navigate_detail(&root, cx);
+    assert_eq!(
+        cx.update(|_, cx| view.read(cx).pull_request().unwrap().head_ref_oid.clone()),
+        "head0"
+    );
+    cx.run_until_parked();
+
+    let pane = cx.update(|_, cx| view.read(cx).diff_pane().clone());
+    assert!(cx.update(|_, cx| pane.read(cx).is_viewed("src/a.rs")));
+    let row = harness.core.settings().get_setting(&key).unwrap().unwrap();
+    assert!(row.contains("head1") && row.contains("src/a.rs"), "{row}");
+}
