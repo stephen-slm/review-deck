@@ -342,6 +342,9 @@ pub struct PrDetail {
     pub(super) section: Section,
     pub(super) centre: CentreTab,
     pub(super) tree: Entity<FileTree>,
+    /// The tree width set by dragging its edge; `None` fits the file names.
+    pub(super) tree_width: Option<f32>,
+    pub(super) tree_width_save: Option<Task<()>>,
     pub(super) pane: Entity<DiffPane>,
     viewed: Option<Arc<PrViewedStore>>,
     pub(super) rail_scroll: ScrollHandle,
@@ -388,6 +391,7 @@ impl PrDetail {
                 app.find_pr(&node_id).cloned(),
             )
         };
+        let tree_width = core.as_deref().and_then(super::layout::saved_tree_width);
         let viewed = core
             .as_ref()
             .map(|core| Arc::new(PrViewedStore::new(core.clone(), &node_id)));
@@ -467,6 +471,8 @@ impl PrDetail {
             section: Section::Description,
             centre: CentreTab::Walkthrough,
             tree,
+            tree_width,
+            tree_width_save: None,
             pane,
             viewed,
             rail_scroll: ScrollHandle::new(),

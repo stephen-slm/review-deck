@@ -855,6 +855,67 @@ fn a_stale_list_copy_keeps_the_marks_of_the_fetched_head(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn the_file_tree_fits_its_names_and_drags_to_a_saved_width(cx: &mut TestAppContext) {
+    use gpui::{MouseButton, MouseDownEvent, MouseUpEvent, point, px};
+    let harness = harness();
+    let (_root, view, cx) = open_detail(&harness, cx);
+    cx.simulate_keystrokes("2");
+    cx.run_until_parked();
+    let width = |cx: &mut VisualTestContext| {
+        f32::from(cx.debug_bounds("files-tree-pane").unwrap().size.width)
+    };
+    // One short name: the narrowest width.
+    assert_eq!(width(cx), 180.);
+
+    let handle = cx.debug_bounds("files-tree-resize").unwrap().center();
+    cx.simulate_mouse_down(handle, MouseButton::Left, Modifiers::none());
+    // The first move starts the drag, the next ones move the edge.
+    let to = point(handle.x + px(150.), handle.y);
+    for x in [10., 150.] {
+        let at = point(handle.x + px(x), handle.y);
+        cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+    }
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    let dragged = width(cx);
+    assert!((dragged - 330.).abs() <= 4., "{dragged}");
+    cx.executor().advance_clock(Duration::from_millis(400));
+    cx.run_until_parked();
+    let saved = harness
+        .core
+        .settings()
+        .get_setting("detail_file_tree_width")
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved, format!("{}", dragged.round()));
+    assert_eq!(
+        super::layout::saved_tree_width(&harness.core),
+        Some(dragged.round())
+    );
+
+    // A double-click on the edge goes back to fitting the names.
+    let handle = cx.debug_bounds("files-tree-resize").unwrap().center();
+    for click_count in [1, 2] {
+        cx.simulate_event(MouseDownEvent {
+            position: handle,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            position: handle,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count,
+        });
+    }
+    cx.run_until_parked();
+    assert_eq!(width(cx), 180.);
+    assert!(cx.update(|_, cx| view.read(cx).tree_width.is_none()));
+}
+
+#[gpui::test]
 fn keys_3_and_7_are_comments_and_activity(cx: &mut TestAppContext) {
     use super::threads::ConversationView;
     let harness = harness();

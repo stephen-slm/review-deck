@@ -1,12 +1,16 @@
 //! The detail page's layout: the header, then the centre column's tabs (Walkthrough, Files,
 //! Conversation, AI review), each filling the column, with the rail on the right.
 
+use std::time::Duration;
+
 use chrono::Utc;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, DragMoveEvent, Empty, FontWeight, SharedString, Window,
+    div, prelude::*, px,
 };
 use gpui_component::{IconName, IconNamed};
 use review_deck_core::github::models::PullRequest;
+use review_deck_core::services::Core;
 use review_deck_core::services::format::time_ago;
 
 use super::header::{icon, kbd, user_avatar};
@@ -16,9 +20,54 @@ use crate::theme::Palette;
 use crate::ui::{badges, markdown};
 use crate::views::{TEXT_SM, TEXT_XS, card};
 
-const TREE_WIDTH: f32 = 280.;
+/// The file tree's width range, as Peeker's files pane.
+const TREE_MIN_WIDTH: f32 = 180.;
+const TREE_MAX_WIDTH: f32 = 520.;
+const TREE_WIDTH_KEY: &str = "detail_file_tree_width";
+
+/// The width a drag on the file tree's edge saved, if any.
+pub(super) fn saved_tree_width(core: &Core) -> Option<f32> {
+    let value = core.settings().get_setting(TREE_WIDTH_KEY).ok().flatten()?;
+    let width: f32 = value.parse().ok()?;
+    width
+        .is_finite()
+        .then(|| width.clamp(TREE_MIN_WIDTH, TREE_MAX_WIDTH))
+}
+
+/// What the file tree's resize handle drags.
+struct TreeEdgeDrag;
 
 impl PrDetail {
+    /// The dragged width, else the width that fits the file names, within Peeker's range.
+    pub(super) fn tree_width(&self, window: &Window, cx: &Context<Self>) -> f32 {
+        self.tree_width
+            .unwrap_or_else(|| self.tree.read(cx).fit_width(window))
+            .clamp(TREE_MIN_WIDTH, TREE_MAX_WIDTH)
+    }
+
+    /// Sets (or with `None` clears) the dragged width, saved once the drag settles.
+    pub(super) fn set_tree_width(&mut self, width: Option<f32>, cx: &mut Context<Self>) {
+        let width = width.map(|w| w.clamp(TREE_MIN_WIDTH, TREE_MAX_WIDTH));
+        if self.tree_width == width {
+            return;
+        }
+        self.tree_width = width;
+        cx.notify();
+        let Some(core) = self.core.clone() else {
+            return;
+        };
+        self.tree_width_save = Some(cx.spawn(async move |_, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(300))
+                .await;
+            let value = width.map(|w| w.round().to_string()).unwrap_or_default();
+            cx.background_spawn(async move {
+                let _ = core.settings().set_setting(TREE_WIDTH_KEY, &value);
+            })
+            .await;
+        }));
+    }
+
     pub(super) fn render_body(
         &self,
         root: Div,
@@ -42,17 +91,45 @@ impl PrDetail {
                     .render_walkthrough(&pr, p, window, cx)
                     .into_any_element(),
                 CentreTab::Files => div()
+                    .id("files-split")
                     .flex_1()
                     .min_h_0()
                     .flex()
+                    .on_drag_move(cx.listener(
+                        |this, event: &DragMoveEvent<TreeEdgeDrag>, _, cx| {
+                            let width = f32::from(event.event.position.x - event.bounds.left());
+                            this.set_tree_width(Some(width), cx);
+                        },
+                    ))
                     .child(
                         div()
-                            .w(px(TREE_WIDTH))
+                            .debug_selector(|| "files-tree-pane".into())
+                            .relative()
+                            .w(px(self.tree_width(window, cx)))
                             .h_full()
                             .flex_shrink_0()
                             .border_r_1()
                             .border_color(p.border_subtle)
-                            .child(self.tree.clone()),
+                            .child(self.tree.clone())
+                            .child(
+                                div()
+                                    .id("files-tree-resize")
+                                    .debug_selector(|| "files-tree-resize".into())
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .right(px(-3.))
+                                    .w(px(6.))
+                                    .cursor_col_resize()
+                                    .hover(move |s| s.bg(p.accent.opacity(0.35)))
+                                    .on_drag(TreeEdgeDrag, |_, _, _, cx| cx.new(|_| Empty))
+                                    .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                                        // A double-click goes back to fitting the names.
+                                        if event.click_count() == 2 {
+                                            this.set_tree_width(None, cx);
+                                        }
+                                    })),
+                            ),
                     )
                     .child(
                         div()

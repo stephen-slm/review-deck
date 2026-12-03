@@ -2,14 +2,15 @@
 //! with compacted single-child paths, guides, change counts and blocks, viewed ticks, a filter
 //! box and keyboard navigation.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, HighlightStyle, Hsla, KeyBinding, ScrollStrategy, StyledText, Subscription,
-    UnderlineStyle, UniformListScrollHandle, Window, actions, div, prelude::*, px, relative,
-    uniform_list,
+    TextRun, UnderlineStyle, UniformListScrollHandle, Window, actions, div, prelude::*, px,
+    relative, uniform_list,
 };
 use gpui_component::{
     Icon, IconName, Sizable,
@@ -18,7 +19,7 @@ use gpui_component::{
 use review_deck_core::github::models::PrFile;
 
 use super::diff_model::{ChangeStats, FileStatus};
-use crate::theme::Palette;
+use crate::theme::{Palette, UI_FONT_FAMILY};
 use crate::ui;
 
 pub const KEY_CONTEXT: &str = "FileTree";
@@ -292,6 +293,8 @@ pub struct FileTree {
     cursor: Option<usize>,
     selected: Option<String>,
     scroll: UniformListScrollHandle,
+    /// [`Self::fit_width`], measured once per file list.
+    fit: Cell<Option<f32>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -327,12 +330,14 @@ impl FileTree {
             cursor: None,
             selected: None,
             scroll: UniformListScrollHandle::new(),
+            fit: Cell::new(None),
             _subscriptions: subscriptions,
         }
     }
 
     pub fn set_files(&mut self, files: Vec<TreeFile>, cx: &mut Context<Self>) {
         self.files = files;
+        self.fit.set(None);
         self.refresh();
         self.refresh_viewed_directories();
         cx.notify();
@@ -400,6 +405,63 @@ impl FileTree {
 
     pub fn selected(&self) -> Option<&str> {
         self.selected.as_deref()
+    }
+
+    /// The width that shows every row of the fully expanded tree untruncated, as its
+    /// rows lay out: padding, guides, icons, name, change counts and status.
+    pub fn fit_width(&self, window: &Window) -> f32 {
+        if let Some(width) = self.fit.get() {
+            return width;
+        }
+        let measure = |text: &str, size: f32| {
+            let run = TextRun {
+                len: text.len(),
+                font: gpui::font(UI_FONT_FAMILY),
+                color: gpui::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            f32::from(
+                window
+                    .text_system()
+                    .shape_line(text.to_owned().into(), px(size), &[run], None)
+                    .width,
+            )
+        };
+        let stats = |stats: ChangeStats| {
+            let parts: Vec<_> = [(stats.added, '+'), (stats.removed, '−')]
+                .into_iter()
+                .filter(|(n, _)| *n > 0)
+                .map(|(n, sign)| measure(&format!("{sign}{n}"), 10.))
+                .collect();
+            parts.iter().sum::<f32>() + 4. * parts.len().saturating_sub(1) as f32
+        };
+        let (_, rows) = tree_rows(&self.files, &HashSet::new(), &Filter::default());
+        // The list's `px_2`, a row's `pl_2` and `pr_1`, and the border.
+        let chrome = 16. + 8. + 4. + 1.;
+        let widest = rows
+            .iter()
+            .map(|row| match row {
+                TreeRow::Directory { label, depth, .. } => {
+                    *depth as f32 * TREE_STEP + 18. + 16. + 6. + measure(label, 13.) + 20.
+                }
+                TreeRow::File { index, depth } => {
+                    let file = &self.files[*index];
+                    *depth as f32 * TREE_STEP
+                        + if *depth == 0 { 18. } else { 4. }
+                        + 14.
+                        + 6.
+                        + measure(file.name(), 13.)
+                        + 8.
+                        + stats(file.stats)
+                        + 20.
+                }
+            })
+            .fold(0., f32::max);
+        let width = (widest + chrome).ceil();
+        self.fit.set(Some(width));
+        width
     }
 
     fn file_row(&self, path: &str) -> Option<usize> {
@@ -1006,6 +1068,28 @@ mod tests {
         tree.update(cx, |tree, cx| tree.set_files(files(), cx));
         cx.run_until_parked();
         (tree, cx)
+    }
+
+    #[gpui::test]
+    fn fit_width_grows_with_the_longest_name_and_ignores_filters(cx: &mut TestAppContext) {
+        let (tree, cx) = open(cx);
+        let fit = |tree: &Entity<FileTree>, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| tree.read(cx).fit_width(window))
+        };
+        let short = fit(&tree, cx);
+        assert!(short > 100., "{short}");
+        tree.update(cx, |tree, cx| {
+            let mut files = tree.files.clone();
+            files.push(file("pkg/venue/a_much_longer_file_name_than_the_others.rs"));
+            tree.set_files(files, cx);
+        });
+        let long = fit(&tree, cx);
+        assert!(long > short + 100., "{short} -> {long}");
+        // Filtering or collapsing keeps the width the full tree needs.
+        cx.update(|window, cx| tree.read(cx).focus.focus(window));
+        cx.simulate_keystrokes("/");
+        cx.simulate_input("health");
+        assert_eq!(fit(&tree, cx), long);
     }
 
     #[gpui::test]
