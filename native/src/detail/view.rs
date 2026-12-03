@@ -457,6 +457,11 @@ impl PrDetail {
         self.pr.as_deref()
     }
 
+    /// The tracked local clone of the PR's repo, once found.
+    pub fn local_path(&self) -> Option<&str> {
+        self.local_path.as_deref()
+    }
+
     pub fn comments(&self) -> Option<&PrComments> {
         self.comments.value.as_ref()
     }

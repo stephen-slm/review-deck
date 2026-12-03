@@ -10,6 +10,7 @@ pub mod reviews;
 #[cfg(test)]
 mod screen_tests;
 pub mod settings;
+pub mod shortcuts;
 pub mod table;
 #[cfg(test)]
 mod table_tests;

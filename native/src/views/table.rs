@@ -1752,6 +1752,18 @@ impl Render for PrTable {
             .track_scroll(self.scroll.clone())
             .into_any_element()
         };
+        // Handlers are attached only where the web table registered the callback
+        // (`onRefresh`, `onHide`, `onToggleApproved`), so the command palette, which offers
+        // what the focused screen handles, lists exactly those.
+        let (can_refresh, can_hide, can_toggle_approved) = {
+            let state = self.state.read(cx);
+            let reviews = self.source.is_reviews();
+            (
+                !self.source.refresh_keys(&state.prs).is_empty(),
+                reviews,
+                reviews && !state.viewer_login().is_empty(),
+            )
+        };
         div()
             .debug_selector(|| "pr-table".into())
             .key_context(KEY_CONTEXT)
@@ -1785,7 +1797,9 @@ impl Render for PrTable {
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                 this.search.update(cx, |input, cx| input.focus(window, cx));
             }))
-            .on_action(cx.listener(|this, _: &Refresh, _, cx| this.refresh(cx)))
+            .when(can_refresh, |el| {
+                el.on_action(cx.listener(|this, _: &Refresh, _, cx| this.refresh(cx)))
+            })
             .on_action(cx.listener(|this, _: &ToggleVisual, _, cx| {
                 // `toggleVisualMode`: anchor at the cursor, or the first row.
                 if this.visual_anchor.take().is_none() {
@@ -1808,17 +1822,21 @@ impl Render for PrTable {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &CopySelection, _, cx| this.copy_selection(cx)))
-            .on_action(cx.listener(|this, _: &HideSelected, _, cx| {
-                if this.source.is_reviews()
-                    && let Some(row) = this.selected.and_then(|i| this.computed.rows.get(i))
-                {
-                    let node_id = row.pr.node_id.clone();
-                    this.hide(node_id, cx);
-                }
-            }))
+            .when(can_hide, |el| {
+                el.on_action(cx.listener(|this, _: &HideSelected, _, cx| {
+                    if let Some(row) = this.selected.and_then(|i| this.computed.rows.get(i)) {
+                        let node_id = row.pr.node_id.clone();
+                        this.hide(node_id, cx);
+                    }
+                }))
+            })
             .on_action(cx.listener(|this, _: &ToggleDrafts, _, cx| this.toggle_drafts(cx)))
             .on_action(cx.listener(|this, _: &ToggleStacked, _, cx| this.toggle_stacked(cx)))
-            .on_action(cx.listener(|this, _: &ToggleApproved, _, cx| this.toggle_approved(cx)))
+            .when(can_toggle_approved, |el| {
+                el.on_action(
+                    cx.listener(|this, _: &ToggleApproved, _, cx| this.toggle_approved(cx)),
+                )
+            })
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.escape(window, cx)))
             .on_action(cx.listener(|this, _: &SubmitSearch, window, cx| {
                 this.focus.focus(window);

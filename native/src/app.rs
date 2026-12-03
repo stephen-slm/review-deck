@@ -1,12 +1,15 @@
 //! The window's root view: sidebar, routed content and toasts.
 
 use gpui::{
-    App, ClickEvent, Menu, MenuItem, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, KeyBinding,
-    SharedString, Subscription, Window, WindowControlArea, actions, div, img, prelude::*, px,
+    App, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, FontWeight, IntoElement,
+    KeyBinding, Menu, MenuItem, SharedString, Subscription, Window, WindowControlArea, actions,
+    div, img, prelude::*, px,
 };
 use gpui_component::{Icon, IconName, IconNamed, Sizable, tooltip::Tooltip};
 
 use crate::assets::AppIcon;
+use crate::detail::PrDetail;
+use crate::palette::{self, CommandKind, CommandPalette, PaletteEvent, TogglePalette};
 use crate::route::Route;
 use crate::state::AppState;
 use crate::theme::{
@@ -14,6 +17,13 @@ use crate::theme::{
     UI_TEXT_SIZE,
 };
 use crate::ui::{self, PANE_HEADER_HEIGHT, markdown, toast};
+use crate::views::debug_panel::{DebugPanel, ToggleDebugPanel};
+use crate::views::flagged::FlaggedView;
+use crate::views::my_prs::MyPrsView;
+use crate::views::onboarding::OnboardingView;
+use crate::views::reviews::ReviewsView;
+use crate::views::settings::SettingsView;
+use crate::views::shortcuts::{CloseShortcuts, ShortcutsOverlay, ToggleShortcuts};
 
 /// The macOS titlebar strip that hosts the traffic lights, as the React app's 38px spacer.
 pub const TITLEBAR_HEIGHT: f32 = 38.;
@@ -22,7 +32,14 @@ const KEY_CONTEXT: &str = "Root";
 
 actions!(
     review_deck,
-    [Quit, GoBack, OpenMyPrs, OpenReviews, OpenFlagged, OpenSettings]
+    [
+        Quit,
+        GoBack,
+        OpenMyPrs,
+        OpenReviews,
+        OpenFlagged,
+        OpenSettings
+    ]
 );
 
 pub fn bind_keys(cx: &mut App) {
@@ -35,7 +52,8 @@ pub fn bind_keys(cx: &mut App) {
     let navigation = Some("Root && !Input");
     cx.bind_keys([
         KeyBinding::new(&format!("{modifier}-q"), Quit, None),
-        KeyBinding::new("backspace", GoBack, navigation),
+        // Only the PR page registered `onGoBack`; Root handles the action as it bubbles up.
+        KeyBinding::new("backspace", GoBack, Some("PrDetail && !Input")),
         KeyBinding::new(&format!("{modifier}-1"), OpenMyPrs, navigation),
         KeyBinding::new(&format!("{modifier}-2"), OpenReviews, navigation),
         KeyBinding::new(&format!("{modifier}-3"), OpenFlagged, navigation),
@@ -93,11 +111,86 @@ fn nav_items() -> [NavItem; 4] {
     ]
 }
 
+/// A routed screen with its own state, created when its route opens (the React page
+/// mounting) and dropped when it closes.
+pub enum Screen {
+    Onboarding(Entity<OnboardingView>),
+    Settings(Entity<SettingsView>),
+    MyPrs(Entity<MyPrsView>),
+    Reviews(Entity<ReviewsView>),
+    Flagged(Entity<FlaggedView>),
+    /// The pull request a `Route::Detail` names; another node ID mounts a new view.
+    Detail(Entity<PrDetail>, String),
+}
+
+impl Screen {
+    fn for_route(
+        route: &Route,
+        state: &Entity<AppState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Self> {
+        match route {
+            Route::Onboarding => Some(Self::Onboarding(
+                cx.new(|cx| OnboardingView::new(state.clone(), window, cx)),
+            )),
+            Route::Settings => Some(Self::Settings(
+                cx.new(|cx| SettingsView::new(state.clone(), window, cx)),
+            )),
+            Route::MyPrs => Some(Self::MyPrs(
+                cx.new(|cx| MyPrsView::new(state.clone(), window, cx)),
+            )),
+            Route::Reviews => Some(Self::Reviews(
+                cx.new(|cx| ReviewsView::new(state.clone(), window, cx)),
+            )),
+            Route::Flagged => Some(Self::Flagged(
+                cx.new(|cx| FlaggedView::new(state.clone(), window, cx)),
+            )),
+            Route::Detail { node_id } => Some(Self::Detail(
+                cx.new(|cx| PrDetail::new(state.clone(), node_id.clone(), window, cx)),
+                node_id.clone(),
+            )),
+        }
+    }
+
+    fn shows(screen: Option<&Self>, route: &Route) -> bool {
+        match (screen, route) {
+            (Some(Self::Onboarding(_)), Route::Onboarding)
+            | (Some(Self::Settings(_)), Route::Settings)
+            | (Some(Self::MyPrs(_)), Route::MyPrs)
+            | (Some(Self::Reviews(_)), Route::Reviews)
+            | (Some(Self::Flagged(_)), Route::Flagged) => true,
+            (Some(Self::Detail(_, shown)), Route::Detail { node_id }) => shown == node_id,
+            _ => false,
+        }
+    }
+
+    fn view(&self) -> gpui::AnyView {
+        match self {
+            Self::Onboarding(view) => view.clone().into(),
+            Self::Settings(view) => view.clone().into(),
+            Self::MyPrs(view) => view.clone().into(),
+            Self::Reviews(view) => view.clone().into(),
+            Self::Flagged(view) => view.clone().into(),
+            Self::Detail(view, _) => view.clone().into(),
+        }
+    }
+}
+
 pub struct Root {
     state: Entity<AppState>,
+    screen: Option<Screen>,
+    debug_panel: Entity<DebugPanel>,
+    debug_open: bool,
     focus: FocusHandle,
     painted: Option<ColorTheme>,
     placeholder: Option<(Route, markdown::Markdown)>,
+    /// The Cmd+K palette while open (`commandPaletteOpen`).
+    palette: Option<(Entity<CommandPalette>, Subscription)>,
+    /// The `?` overlay while open (`showHints`).
+    shortcuts: Option<Entity<ShortcutsOverlay>>,
+    /// What had focus before an overlay opened; it gets focus back when the overlay closes.
+    overlay_return_focus: Option<FocusHandle>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -110,19 +203,158 @@ impl Root {
             cx.observe_in(&state, window, |this, _, window, cx| {
                 this.sync_theme(window, cx);
                 this.sync_placeholder(cx);
+                this.sync_screen(window, cx);
+                this.sync_debug_focus(window, cx);
                 cx.notify();
             }),
         ];
+        let debug_panel = cx.new(|cx| DebugPanel::new(state.clone(), window, cx));
         let mut root = Self {
             state,
+            screen: None,
+            debug_panel,
+            debug_open: false,
             focus,
             painted: None,
             placeholder: None,
+            palette: None,
+            shortcuts: None,
+            overlay_return_focus: None,
             _subscriptions: subscriptions,
         };
         root.sync_theme(window, cx);
         root.sync_placeholder(cx);
+        root.sync_screen(window, cx);
         root
+    }
+
+    pub fn screen(&self) -> Option<&Screen> {
+        self.screen.as_ref()
+    }
+
+    pub fn debug_panel(&self) -> &Entity<DebugPanel> {
+        &self.debug_panel
+    }
+
+    pub fn debug_panel_visible(&self) -> bool {
+        self.debug_open
+    }
+
+    pub fn palette(&self) -> Option<&Entity<CommandPalette>> {
+        self.palette.as_ref().map(|(palette, _)| palette)
+    }
+
+    pub fn shortcuts(&self) -> Option<&Entity<ShortcutsOverlay>> {
+        self.shortcuts.as_ref()
+    }
+
+    fn detail_view(&self) -> Option<Entity<PrDetail>> {
+        match &self.screen {
+            Some(Screen::Detail(view, _)) => Some(view.clone()),
+            _ => None,
+        }
+    }
+
+    /// Cmd+K. The commands are built from what the focused screen handles, before the
+    /// palette takes focus.
+    fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            self.close_overlays(window, cx);
+            return;
+        }
+        if self.shortcuts.is_some() {
+            self.close_overlays(window, cx);
+        }
+        let available = palette::available_page_actions(window, cx);
+        let detail = self.detail_view();
+        let commands = palette::commands_for(
+            self.state.read(cx),
+            detail.as_ref(),
+            &|command| available.get(&command).map(|action| action.boxed_clone()),
+            cx,
+        );
+        self.overlay_return_focus = window.focused(cx);
+        let state = self.state.clone();
+        let view = cx.new(|cx| CommandPalette::new(state, commands, window, cx));
+        let subscription =
+            cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
+                PaletteEvent::Dismiss => this.close_overlays(window, cx),
+                PaletteEvent::Run(kind) => this.run_command(kind.clone(), window, cx),
+            });
+        self.palette = Some((view, subscription));
+        cx.notify();
+    }
+
+    fn toggle_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shortcuts.is_some() {
+            self.close_overlays(window, cx);
+            return;
+        }
+        if self.palette.take().is_none() {
+            self.overlay_return_focus = window.focused(cx);
+        }
+        let route = self.state.read(cx).route().clone();
+        self.shortcuts = Some(cx.new(|cx| ShortcutsOverlay::new(route, window, cx)));
+        cx.notify();
+    }
+
+    fn close_overlays(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette = None;
+        self.shortcuts = None;
+        match self.overlay_return_focus.take() {
+            Some(focus) => focus.focus(window),
+            None => self.focus_content(window, cx),
+        }
+        cx.notify();
+    }
+
+    /// Closes the palette, then runs `kind`: page actions go to the screen that had focus.
+    fn run_command(&mut self, kind: CommandKind, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlays(window, cx);
+        match kind {
+            CommandKind::Dispatch(action) => window.dispatch_action(action, cx),
+            CommandKind::ShowShortcuts => self.toggle_shortcuts(window, cx),
+            kind => palette::run(kind, &self.state, self.detail_view().as_ref(), cx),
+        }
+    }
+
+    /// Mounts the screen for the current route, focusing it so its keys work.
+    fn sync_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let route = self.state.read(cx).route().clone();
+        if Screen::shows(self.screen.as_ref(), &route) {
+            return;
+        }
+        // A route change closes the palette and shortcut overlay.
+        self.palette = None;
+        self.shortcuts = None;
+        self.overlay_return_focus = None;
+        self.screen = Screen::for_route(&route, &self.state, window, cx);
+        self.focus_content(window, cx);
+    }
+
+    fn focus_content(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.screen {
+            Some(Screen::Settings(view)) => view.read(cx).focus_handle(cx).focus(window),
+            Some(Screen::MyPrs(view)) => view.read(cx).focus_handle(cx).focus(window),
+            Some(Screen::Reviews(view)) => view.read(cx).focus_handle(cx).focus(window),
+            Some(Screen::Flagged(view)) => view.read(cx).focus_handle(cx).focus(window),
+            Some(Screen::Detail(view, _)) => view.read(cx).focus_handle(cx).focus(window),
+            _ => self.focus.focus(window),
+        }
+    }
+
+    /// The debug panel takes focus while open, so Escape reaches it.
+    fn sync_debug_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.state.read(cx).debug_panel_open;
+        if open == self.debug_open {
+            return;
+        }
+        self.debug_open = open;
+        if open {
+            self.debug_panel.read(cx).focus_handle(cx).focus(window);
+        } else {
+            self.focus_content(window, cx);
+        }
     }
 
     pub fn state(&self) -> &Entity<AppState> {
@@ -279,9 +511,7 @@ impl Root {
                     .child(
                         div()
                             .id("footer-settings")
-                            .tooltip(|window, cx| {
-                                Tooltip::new("Global Settings").build(window, cx)
-                            })
+                            .tooltip(|window, cx| Tooltip::new("Global Settings").build(window, cx))
                             .p_1()
                             .rounded_md()
                             .cursor_pointer()
@@ -361,12 +591,7 @@ impl Root {
             )
     }
 
-    fn render_content(
-        &mut self,
-        p: Palette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn render_content(&mut self, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let route = self.state.read(cx).route().clone();
         let body = self
             .placeholder
@@ -396,20 +621,25 @@ impl Root {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(route.title()),
             )
-            .child(
-                div()
-                    .id("content-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .p_4()
-                    .children(body)
-                    .child(ui::empty_state(
-                        "Not yet ported",
-                        format!("Replaces the React route {}", route.web_path()),
-                        p.muted,
-                    )),
-            )
+            .when_some(self.screen.as_ref().map(Screen::view), |pane, view| {
+                pane.child(div().flex_1().min_h_0().child(view))
+            })
+            .when(self.screen.is_none(), |pane| {
+                pane.child(
+                    div()
+                        .id("content-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .p_4()
+                        .children(body)
+                        .child(ui::empty_state(
+                            "Not yet ported",
+                            format!("Replaces the React route {}", route.web_path()),
+                            p.muted,
+                        )),
+                )
+            })
     }
 }
 
@@ -419,8 +649,9 @@ fn placeholder(route: &Route) -> String {
             and review requests."
             .into(),
         Route::MyPrs => "Pull requests you have opened.".into(),
-        Route::Reviews => "Pull requests waiting for your review, and ones you have reviewed."
-            .into(),
+        Route::Reviews => {
+            "Pull requests waiting for your review, and ones you have reviewed.".into()
+        }
         Route::Flagged => "Review requests that match your flag rules.".into(),
         Route::Settings => "Account, theme, repositories and flag rules.".into(),
         Route::Detail { node_id } => format!("Pull request `{node_id}`."),
@@ -449,6 +680,19 @@ impl Render for Root {
             .on_action(
                 cx.listener(|this, _: &OpenSettings, _, cx| this.navigate(Route::Settings, cx)),
             )
+            .on_action(
+                cx.listener(|this, _: &TogglePalette, window, cx| this.toggle_palette(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ToggleShortcuts, window, cx| {
+                this.toggle_shortcuts(window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &CloseShortcuts, window, cx| this.close_overlays(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ToggleDebugPanel, _, cx| {
+                this.state
+                    .update(cx, |state, cx| state.toggle_debug_panel(cx));
+            }))
             .relative()
             .size_full()
             .flex()
@@ -481,6 +725,9 @@ impl Render for Root {
                     .child(sidebar)
                     .child(content),
             )
+            .when(self.debug_open, |el| el.child(self.debug_panel.clone()))
+            .when_some(self.palette().cloned(), |el, palette| el.child(palette))
+            .when_some(self.shortcuts.clone(), |el, shortcuts| el.child(shortcuts))
             .child(toast::toast_stack(&self.state, cx))
     }
 }
@@ -503,7 +750,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn shortcuts_switch_tabs_and_backspace_walks_history(cx: &mut TestAppContext) {
+    fn shortcuts_switch_tabs_and_backspace_leaves_the_pr_page(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
         assert_eq!(route(&root, cx), Route::Onboarding);
         cx.simulate_keystrokes("cmd-2");
@@ -522,10 +769,9 @@ mod tests {
         });
         cx.simulate_keystrokes("backspace");
         assert_eq!(route(&root, cx), Route::Settings);
-        cx.simulate_keystrokes("backspace backspace backspace");
-        assert_eq!(route(&root, cx), Route::Onboarding);
-        cx.simulate_keystrokes("backspace");
-        assert_eq!(route(&root, cx), Route::Onboarding);
+        // As in React, only the PR page goes back on Backspace.
+        cx.simulate_keystrokes("backspace backspace");
+        assert_eq!(route(&root, cx), Route::Settings);
         cx.simulate_keystrokes("cmd-1");
         assert_eq!(route(&root, cx), Route::MyPrs);
     }

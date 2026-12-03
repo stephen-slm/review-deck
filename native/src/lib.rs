@@ -10,6 +10,7 @@ pub mod detail;
 pub mod file_icons;
 pub mod image_client;
 pub mod notify;
+pub mod palette;
 pub mod preferences;
 pub mod prs;
 pub mod route;
@@ -29,6 +30,8 @@ pub fn initialize_ui(cx: &mut App) {
     app::bind_keys(cx);
     views::settings::bind_keys(cx);
     views::debug_panel::bind_keys(cx);
+    views::shortcuts::bind_keys(cx);
+    palette::bind_keys(cx);
     views::table::bind_keys(cx);
     views::my_prs::bind_keys(cx);
     detail::bind_keys(cx);

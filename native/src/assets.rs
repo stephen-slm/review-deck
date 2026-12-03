@@ -17,7 +17,13 @@ const FONTS: [&[u8]; 5] = [
     include_bytes!("../assets/fonts/JetBrainsMono-SemiBold.ttf"),
 ];
 
-const APP_ICONS: [(&str, &[u8]); 38] = [
+const APP_ICONS: [(&str, &[u8]); 41] = [
+    ("app-icons/reply.svg", include_bytes!("../assets/icons/reply.svg")),
+    ("app-icons/send.svg", include_bytes!("../assets/icons/send.svg")),
+    (
+        "app-icons/file-code.svg",
+        include_bytes!("../assets/icons/file-code.svg"),
+    ),
     (
         "app-icons/git-pull-request.svg",
         include_bytes!("../assets/icons/git-pull-request.svg"),
@@ -241,6 +247,9 @@ pub enum AppIcon {
     Keyboard,
     Monitor,
     MessageSquareWarning,
+    Reply,
+    Send,
+    FileCode,
 }
 
 impl IconNamed for AppIcon {
@@ -284,6 +293,9 @@ impl IconNamed for AppIcon {
             Self::Keyboard => "app-icons/keyboard.svg".into(),
             Self::Monitor => "app-icons/monitor.svg".into(),
             Self::MessageSquareWarning => "app-icons/message-square-warning.svg".into(),
+            Self::Reply => "app-icons/reply.svg".into(),
+            Self::Send => "app-icons/send.svg".into(),
+            Self::FileCode => "app-icons/file-code.svg".into(),
         }
     }
 }
