@@ -1,0 +1,68 @@
+[
+  {
+    "filename": "native/src/detail/example.rs",
+    "status": "modified",
+    "additions": 6,
+    "deletions": 3,
+    "changes": 9,
+    "patch": "@@ -12,9 +12,11 @@ impl Example {\n     pub fn new(name: &str) -> Self {\n         Self {\n-            name: name.to_owned(),\n-            count: 0,\n+            name: name.trim().to_owned(),\n+            count: 1,\n+            enabled: true,\n         }\n     }\n \n     pub fn name(&self) -> &str {\n@@ -88,6 +90,8 @@ impl Example {\n     fn render(&self, out: &mut String) {\n-        out.push_str(&self.name);\n+        if self.enabled {\n+            out.push_str(&self.name);\n+        }\n         out.push('\\n');\n     }\n }\n"
+  },
+  {
+    "filename": "frontend/src/App.tsx",
+    "status": "added",
+    "additions": 5,
+    "deletions": 0,
+    "changes": 5,
+    "patch": "@@ -0,0 +1,5 @@\n+import { Shell } from \"./Shell\";\n+\n+export function App() {\n+  return <Shell title=\"Review Deck\" />;\n+}"
+  },
+  {
+    "filename": "internal/legacy/client.go",
+    "status": "removed",
+    "additions": 0,
+    "deletions": 4,
+    "changes": 4,
+    "patch": "@@ -1,4 +0,0 @@\n-package legacy\n-\n-// Client is replaced by the Rust core.\n-type Client struct{}"
+  },
+  {
+    "filename": "docs/guide.md",
+    "status": "renamed",
+    "additions": 0,
+    "deletions": 0,
+    "changes": 0,
+    "patch": "",
+    "previous_filename": "docs/old-guide.md"
+  },
+  {
+    "filename": "docs/setup.md",
+    "status": "renamed",
+    "additions": 1,
+    "deletions": 1,
+    "changes": 2,
+    "previous_filename": "docs/install.md",
+    "patch": "@@ -1,3 +1,3 @@\n-# Install\n+# Setup\n \n Run `make build`."
+  },
+  {
+    "filename": "assets/logo.png",
+    "status": "added",
+    "additions": 0,
+    "deletions": 0,
+    "changes": 0,
+    "patch": ""
+  },
+  {
+    "filename": "config/settings.json",
+    "status": "modified",
+    "additions": 2,
+    "deletions": 2,
+    "changes": 4,
+    "patch": "@@ -1,3 +1,3 @@\n {\n-  \"theme\": \"dark\"\n-}\n\\ No newline at end of file\n+  \"theme\": \"nord\"\n+}\n\\ No newline at end of file"
+  },
+  {
+    "filename": "generated/schema.rs",
+    "status": "modified",
+    "additions": 9000,
+    "deletions": 12,
+    "changes": 9012,
+    "patch": ""
+  }
+]
