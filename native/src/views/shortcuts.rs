@@ -77,7 +77,7 @@ pub const DETAIL_HINTS: &[Hint] = &[
     hint("Space", "toggle expand file"),
     hint("Enter", "open / generate"),
     hint("D", "generate AI description"),
-    hint("E", "generate AI review"),
+    hint("E", "generate AI review (shown on tab 4)"),
     hint("H", "generate AI title"),
     hint("gg", "jump to top"),
     hint("Backspace", "go back"),

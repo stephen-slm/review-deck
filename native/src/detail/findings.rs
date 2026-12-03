@@ -435,7 +435,7 @@ impl PrDetail {
         lines
     }
 
-    /// Counts per severity, and the AI filter and restore controls, for the walkthrough.
+    /// Counts per severity, and the AI filter and restore controls, on the AI review tab.
     pub(super) fn render_findings_summary(
         &self,
         p: Palette,

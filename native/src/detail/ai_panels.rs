@@ -816,6 +816,9 @@ impl PrDetail {
                 self.set_review(data, digest.clone(), Default::default());
                 self.load_dismissed_for(digest, message.generation, cx);
                 review_changed = true;
+                // Saved before the event: the lists' indicators can show it.
+                self.state
+                    .update(cx, |state, cx| state.ai_reviews_changed(cx));
             }
             AiEvent::ReviewError { error } => ai.review.fail(error),
             AiEvent::SummaryStarted { .. } => ai.summary.begin(),
@@ -920,6 +923,11 @@ impl PrDetail {
                 backend.start(kind, &request, callback)
             },
             move |this, result, cx| {
+                // A review's start deleted the cached one (`DeleteAIReview`).
+                if kind == AiKind::Review {
+                    this.state
+                        .update(cx, |state, cx| state.ai_reviews_changed(cx));
+                }
                 if let Err(error) = result {
                     if this.ai.generation(kind) == generation {
                         this.ai.set_running(kind, false);
@@ -960,7 +968,7 @@ impl PrDetail {
         self.start_ai(AiKind::Description, cx);
     }
 
-    /// Shift+E, "Generate walkthrough", "Start Review", "Re-run".
+    /// Shift+E, "Start Review", "Re-run".
     pub fn generate_review(&mut self, cx: &mut Context<Self>) {
         self.start_ai(AiKind::Review, cx);
     }
@@ -979,10 +987,11 @@ impl PrDetail {
         self.sync_blocks(cx);
         self.spawn_action(
             move |_| backend.delete_review(&node),
-            |this, result, cx| {
-                if let Err(error) = result {
-                    this.toast(error, ToastKind::Error, cx);
-                }
+            |this, result, cx| match result {
+                Ok(()) => this
+                    .state
+                    .update(cx, |state, cx| state.ai_reviews_changed(cx)),
+                Err(error) => this.toast(error, ToastKind::Error, cx),
             },
             cx,
         );
@@ -1730,7 +1739,8 @@ impl PrDetail {
         self.ai.spinners.get(&kind).cloned()
     }
 
-    /// The walkthrough header's generate / cancel buttons, when generation is possible.
+    /// The Walkthrough tab's generate / cancel buttons (summary, title, description), when
+    /// generation is possible. The review starts from the AI review tab or Shift+E.
     pub(super) fn render_ai_toolbar(&self, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
         if !self.can_generate() {
             return None;
@@ -1763,12 +1773,6 @@ impl PrDetail {
                     "Description",
                     "Cancel Desc",
                     Some("D"),
-                ))
-                .child(button(
-                    AiKind::Review,
-                    "Walkthrough",
-                    "Cancel Walkthrough",
-                    Some("E"),
                 )),
         )
     }
@@ -2143,6 +2147,9 @@ impl PrDetail {
                     window,
                     cx,
                 )))
+                // Counts with the diff filter, and the file cohorts, above the findings.
+                .children(self.render_findings_summary(p, cx))
+                .children(self.render_cohorts(structured, p, cx))
                 .child(self.render_findings_list(structured, p, cx))
                 .into_any_element(),
             None => card(p)

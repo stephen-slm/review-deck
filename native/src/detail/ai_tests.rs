@@ -208,8 +208,8 @@ fn findings_sit_at_their_line_or_under_the_file_header(cx: &mut TestAppContext) 
         "the suggestion as a mini diff"
     );
 
-    // The AI filter hides them.
-    fold_walkthrough(&view, cx);
+    // The AI filter, on the AI review tab, hides them.
+    cx.simulate_keystrokes("4");
     click(cx, "findings-toggle");
     assert!(cx.update(|_, cx| view.read(cx).block_layout()).is_empty());
 }
@@ -302,7 +302,7 @@ fn dismissing_persists_for_that_review(cx: &mut TestAppContext) {
             .collect()
     });
     assert_eq!(shown, [0]);
-    fold_walkthrough(&view, cx);
+    cx.simulate_keystrokes("4");
     click(cx, "findings-restore");
     assert_eq!(cx.update(|_, cx| view.read(cx).visible_findings().len()), 2);
     assert!(
@@ -401,9 +401,17 @@ fn generation_is_offered_only_with_a_clone_and_tools(cx: &mut TestAppContext) {
 fn structured_and_legacy_reviews_render_differently(cx: &mut TestAppContext) {
     let harness = harness();
     let (_, view, cx) = open(&harness, FakeAi::with_review(STRUCTURED), cx);
-    assert!(rendered(cx, "walkthrough-review"));
-    assert!(rendered(cx, "walkthrough-cohorts"));
+    // The Walkthrough tab has no AI walkthrough: the review lives on the AI review tab.
+    assert!(!rendered(cx, "walkthrough-review"));
+    assert!(!rendered(cx, "walkthrough-cohorts"));
+    cx.simulate_keystrokes("4");
+    assert!(rendered(cx, "ai-review-result"));
     assert!(rendered(cx, "findings-summary"));
+    assert!(rendered(cx, "walkthrough-cohorts"));
+    let counts = cx.debug_bounds("findings-summary").unwrap();
+    let cohorts = cx.debug_bounds("walkthrough-cohorts").unwrap();
+    let list = cx.debug_bounds("findings-list").unwrap();
+    assert!(counts.bottom() <= cohorts.top() && cohorts.bottom() <= list.top());
     // A cohort's file opens the diff at it.
     click(cx, "cohort-file-0-0");
     assert_eq!(cx.update(|_, cx| view.read(cx).section()), Section::Files);
@@ -417,7 +425,7 @@ fn legacy_markdown_review_renders_as_markdown(cx: &mut TestAppContext) {
         FakeAi::with_review("## Summary\nAdds b.\n\n## Issues Found\n- None."),
         cx,
     );
-    assert!(rendered(cx, "walkthrough-markdown"));
+    assert!(!rendered(cx, "walkthrough-markdown"));
     assert!(cx.update(|_, cx| view.read(cx).block_layout()).is_empty());
     cx.simulate_keystrokes("4");
     assert_eq!(
@@ -779,7 +787,6 @@ fn a_narrow_column_wraps_the_ai_buttons_instead_of_overlapping(cx: &mut TestAppC
             "ai-generate-summary",
             "ai-generate-title",
             "ai-generate-description",
-            "ai-generate-review",
         ];
         no_overlap(cx, &buttons);
         for button in buttons {
@@ -787,11 +794,10 @@ fn a_narrow_column_wraps_the_ai_buttons_instead_of_overlapping(cx: &mut TestAppC
             assert!(b.top() >= strip.bottom(), "{button} sits under the tabs");
             assert!(b.size.height < gpui::px(30.), "{button} keeps one line");
         }
-        // The call to action keeps its text readable and its button on one line.
-        let cta = cx.debug_bounds("walkthrough-review-cta").unwrap();
-        let generate = cx.debug_bounds("walkthrough-generate").unwrap();
-        assert!(cta.contains(&generate.origin) && generate.size.height < gpui::px(30.));
     }
+    // The review is generated from the AI review tab, not the Walkthrough's row.
+    assert!(!rendered(cx, "ai-generate-review"));
+    assert!(!rendered(cx, "walkthrough-review-cta"));
 }
 
 #[gpui::test]
@@ -874,8 +880,8 @@ fn the_centre_tabs_fill_the_column_and_follow_the_number_keys(cx: &mut TestAppCo
         WalkthroughView::Ai
     );
 
-    // A cohort's file switches to Files at that file; its findings are inline there.
-    click(cx, "centre-walkthrough");
+    // A cohort's file, on the AI review tab, switches to Files at that file; its findings
+    // are inline there.
     click(cx, "cohort-file-0-0");
     assert_eq!(at(&view, cx), (CentreTab::Files, Section::Files));
     assert!(
@@ -883,4 +889,37 @@ fn the_centre_tabs_fill_the_column_and_follow_the_number_keys(cx: &mut TestAppCo
             .iter()
             .any(|(key, _)| *key == BlockKey::Finding(0))
     );
+}
+
+#[gpui::test]
+fn generating_or_deleting_a_review_refreshes_the_lists(cx: &mut TestAppContext) {
+    let harness = harness();
+    let fake = Arc::new(FakeAi::default());
+    let (root, view, cx) = open(&harness, fake.clone(), cx);
+    let state = cx.update(|_, cx| root.read(cx).state().clone());
+    let revision =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| state.read(cx).ai_reviews_revision);
+    let before = revision(cx);
+
+    // Starting deletes the cached review; the result saves the new one.
+    cx.update(|_, cx| view.update(cx, |view, cx| view.generate_review(cx)));
+    cx.run_until_parked();
+    let started = revision(cx);
+    assert!(started > before);
+    fake.emit(
+        AiKind::Review,
+        AiEvent::ReviewResult {
+            review: STRUCTURED.into(),
+            cost: 0.,
+            duration_ms: 1000,
+            created_at: "2026-12-03T00:00:00Z".into(),
+        },
+    );
+    cx.run_until_parked();
+    let generated = revision(cx);
+    assert!(generated > started);
+
+    cx.update(|_, cx| view.update(cx, |view, cx| view.delete_review(cx)));
+    cx.run_until_parked();
+    assert!(revision(cx) > generated);
 }

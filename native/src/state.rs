@@ -64,6 +64,9 @@ pub struct AppState {
     pub poll_notifications: Vec<Notification>,
     /// The PR lists behind My PRs, Reviews and Flagged (`prStore`).
     pub prs: crate::prs::PrStore,
+    /// Bumped when a PR page saves or deletes an AI review, so the lists re-read which
+    /// rows have one.
+    pub ai_reviews_revision: u64,
     /// Staged review comments per PR (`draftReviewStore`): they outlive the detail page for
     /// the session, as the web store did.
     pub drafts: crate::detail::pending_review::DraftReviews,
@@ -73,6 +76,12 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// A cached AI review was saved or deleted: the lists' AI indicators refresh.
+    pub fn ai_reviews_changed(&mut self, cx: &mut Context<Self>) {
+        self.ai_reviews_revision += 1;
+        cx.notify();
+    }
+
     pub fn new(preferences: Arc<dyn PreferenceStore>) -> Self {
         let appearance = Appearance::from_setting(&preferences.theme().unwrap_or_default());
         Self {
@@ -92,6 +101,7 @@ impl AppState {
             last_poll: None,
             poll_notifications: Vec::new(),
             prs: crate::prs::PrStore::default(),
+            ai_reviews_revision: 0,
             drafts: Default::default(),
             generations: HashMap::new(),
             tasks: HashMap::new(),

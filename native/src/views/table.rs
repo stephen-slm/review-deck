@@ -279,7 +279,7 @@ impl Column {
 
     fn width(self, actions: f32) -> Option<f32> {
         match self {
-            Self::Number => Some(70.),
+            Self::Number => Some(88.),
             Self::Title => None,
             Self::Author => Some(120.),
             Self::State => Some(90.),
@@ -396,6 +396,11 @@ pub struct PrTable {
     merging: Option<String>,
     merge_activity: Entity<ActivityIndicator>,
     computed: Computed,
+    /// Shown PRs with a cached AI review, and when it was made (the sparkles indicator).
+    ai_reviewed: std::collections::HashMap<String, review_deck_core::time::GoTime>,
+    /// The shown IDs and review revision last asked about, so a recompute re-reads the
+    /// reviews only when either changed.
+    ai_query: Option<(Vec<String>, u64)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -444,6 +449,8 @@ impl PrTable {
             merging: None,
             merge_activity: cx.new(|_| ActivityIndicator::new()),
             computed: Computed::default(),
+            ai_reviewed: Default::default(),
+            ai_query: None,
             _subscriptions: subscriptions,
         };
         table.recompute(cx);
@@ -641,6 +648,7 @@ impl PrTable {
             page,
             viewer_login: table_viewer,
         };
+        self.refresh_ai_reviewed(cx);
         // `setListLength`: clamp the cursor when the list shrank.
         let len = self.computed.rows.len();
         if self.selected.is_some_and(|i| i >= len) {
@@ -650,6 +658,54 @@ impl PrTable {
             self.state
                 .update(cx, |state, cx| state.append_list_page(key, cx));
         }
+    }
+
+    /// Reads, off the UI thread, which shown rows have a cached AI review, when the rows
+    /// or the review revision changed.
+    fn refresh_ai_reviewed(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let (Some(core), revision) = (state.core.clone(), state.ai_reviews_revision) else {
+            return;
+        };
+        let mut ids: Vec<String> = self
+            .computed
+            .rows
+            .iter()
+            .map(|row| row.pr.node_id.clone())
+            .collect();
+        ids.sort();
+        ids.dedup();
+        let key = (ids, revision);
+        if self.ai_query.as_ref() == Some(&key) {
+            return;
+        }
+        self.ai_query = Some(key.clone());
+        let ids = key.0.clone();
+        let task = cx.background_spawn(async move { core.db().ai_reviewed_at(&ids) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if this.ai_query.as_ref() != Some(&key) {
+                    return;
+                }
+                match result {
+                    Ok(found) => this.ai_reviewed = found,
+                    Err(error) => crate::debug_log::report(
+                        "table",
+                        format!("ai reviews: {error}"),
+                        crate::debug_log::LogLevel::Warn,
+                    ),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// When the PR's cached AI review was made, if it has one.
+    pub fn ai_reviewed_at(&self, node_id: &str) -> Option<review_deck_core::time::GoTime> {
+        self.ai_reviewed.get(node_id).cloned()
     }
 
     fn refilter(&mut self, cx: &mut Context<Self>) {
@@ -1330,6 +1386,21 @@ impl PrTable {
                                     .build(window, cx)
                             })
                             .child(app_icon(AppIcon::Layers, 12.).text_color(purple())),
+                    )
+                })
+                .when_some(self.ai_reviewed.get(&pr.node_id).cloned(), |el, at| {
+                    let tip = format!(
+                        "AI review available ({})",
+                        review_deck_core::services::format::time_ago(*at, chrono::Utc::now())
+                    );
+                    el.child(
+                        div()
+                            .id(SharedString::from(format!("ai-reviewed-{index}")))
+                            .debug_selector(move || format!("ai-reviewed-{index}"))
+                            .tooltip(move |window, cx| {
+                                gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                            })
+                            .child(app_icon(AppIcon::Sparkles, 12.).text_color(purple())),
                     )
                 })
                 .when(row.my_review, |el| {

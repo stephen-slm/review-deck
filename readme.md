@@ -5,8 +5,9 @@
 A native macOS app for working through GitHub pull requests: the ones you opened,
 the ones waiting for your review, and the ones your flag rules pick out. It is
 written in Rust and rendered with [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui).
-The PR page follows a CodeRabbit-style layout: an AI walkthrough, the file tree
-and diff with inline AI findings, and a rail of reviewers, checks and actions.
+The PR page has tabs for the walkthrough (description, reviews and AI summary),
+the file tree and diff with inline AI findings, the conversation and the AI
+review, beside a rail of reviewers, checks and actions.
 
 ## Features
 
@@ -21,18 +22,19 @@ and diff with inline AI findings, and a rail of reviewers, checks and actions.
 - Filters: drafts (`t`), stacked PRs (`s`), approved by me (`f`), hidden
   review requests (`x`), bot authors, and a review age window (1–90 days).
 - Visual select (`v`), pick (`Space`), copy (`c`), open selected in GitHub (`o`).
+- A sparkles mark on PRs with a cached AI review (kept for 7 days).
 
 ### PR detail
 
 ```
 ┌──────────┬───────────────────────────────────┬────────────┐
 │ Sidebar  │ Title · repo · author · state     │ Reviewers  │
-│          │ ── Walkthrough ─────────────────  │ Checks     │
-│          │ AI summary, findings, cohorts,    │ Labels     │
-│          │ description, reviews              │ Flags      │
-│          │ ── Files ──┬── Diff ────────────  │ Commits    │
-│          │ tree, ✓    │ unified/split diff,  │ Approve    │
-│          │ viewed     │ threads, AI findings │ Merge      │
+│          │ Walkthrough · Files · Conversation│ Checks     │
+│          │ · AI review                (1-4)  │ Labels     │
+│          │ ── Files ──┬── Diff ────────────  │ Flags      │
+│          │ tree, ✓    │ unified/split diff,  │ Commits    │
+│          │ viewed     │ threads, AI findings │ Approve    │
+│          │            │                      │ Merge      │
 └──────────┴────────────┴──────────────────────┴────────────┘
 ```
 
@@ -42,19 +44,20 @@ and diff with inline AI findings, and a rail of reviewers, checks and actions.
   Select lines to draft comments, then submit them together as one review.
 - **Conversation**: general comments and an activity timeline.
 - **Actions**: approve (`A`), request changes (`d`), squash-merge (`m`),
-  assign a reviewer (`a`) or label (`b`), mark ready for review, check out the
-  branch, and open a terminal in the local clone.
+  close (click twice, or from the palette), assign a reviewer (`a`) or label
+  (`b`), mark ready for review, check out the branch, and open a terminal in
+  the local clone.
 
 ### AI
 
 Uses the [Codex CLI](https://developers.openai.com/codex/cli/) and the
 [GitHub CLI](https://cli.github.com/). It needs a local clone of the repository.
 
-- **Walkthrough / review** (`E`): a structured review with a summary, cohorts
-  of related files, and findings tagged Potential issue, Refactor suggestion or
-  Nitpick. Findings show inline in the diff, each with **Add to review**,
-  **Copy prompt for AI agent** and **Dismiss**. Reviews cached in the older
-  markdown format still render.
+- **AI review** (`E`, on the AI review tab, `4`): a structured review with a
+  summary, finding counts, cohorts of related files, and findings tagged
+  Potential issue, Refactor suggestion or Nitpick. Findings show inline in the
+  diff, each with **Add to review**, **Copy prompt for AI agent** and
+  **Dismiss**. Reviews cached in the older markdown format still render.
 - **Summary**: a short TL;DR of the PR.
 - **Title** (`H`) and **description** (`D`): generate, then Regenerate,
   Discard or Apply to GitHub. Titles keep the ticket prefix from the branch

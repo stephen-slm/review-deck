@@ -1,24 +1,18 @@
-//! The collapsible walkthrough at the top of the centre column. Its Overview (`1`) holds what
-//! the Description tab held, CodeRabbit-style: the AI summary (TL;DR), the title and
-//! description generation panels, the AI review's walkthrough (summary, findings by
-//! severity and the cohort table, or a legacy markdown review), the PR description and the
-//! reviews. Its AI view (`6`) holds the AI Review and Code Tour tabs' panels.
+//! The Walkthrough tab (`1`) and the AI review tab (`4`). The Walkthrough holds what the
+//! Description tab held: the AI summary (TL;DR), the title and description generation
+//! panels, the PR description and the reviews. The AI review tab holds the AI Review and
+//! Code Tour tabs' panels; the review's cohort table ([`PrDetail::render_cohorts`]) sits
+//! there with its findings.
 
-use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px,
-};
+use gpui::{ClickEvent, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px};
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{IconName, IconNamed};
 use review_deck_core::ai::StructuredReview;
 use review_deck_core::github::models::PullRequest;
 
-use super::ai_panels::{AiKind, WalkthroughView, ai_button, failure_box, meta_row, purple};
-use super::header::icon;
+use super::ai_panels::WalkthroughView;
 use super::view::{PrDetail, Section};
-use crate::assets::AppIcon;
 use crate::theme::{CODE_FONT_FAMILY, Palette};
-use crate::ui::markdown;
-use crate::views::{TEXT_SM, TEXT_XS};
+use crate::views::TEXT_XS;
 
 impl PrDetail {
     pub(super) fn render_walkthrough(
@@ -67,7 +61,6 @@ impl PrDetail {
                     .children(self.render_summary_panel(p, cx))
                     .children(self.render_title_panel(p, cx))
                     .children(self.render_description_panel(p, window, cx))
-                    .children(self.render_review_digest(p, window, cx))
                     .when(self.shows_pr_body(), |el| {
                         el.child(self.render_description(pr, p, window, cx))
                     })
@@ -117,190 +110,8 @@ impl PrDetail {
         d.result.is_none() && !d.running && d.error.is_none()
     }
 
-    /// The AI review in the overview: its progress or error, the structured walkthrough or
-    /// legacy markdown, or "Generate walkthrough".
-    fn render_review_digest(
-        &self,
-        p: Palette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let review = &self.ai.review;
-        let purple = purple();
-        if review.running {
-            return Some(
-                div()
-                    .debug_selector(|| "walkthrough-review-progress".into())
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(purple.opacity(0.3))
-                    .bg(purple.opacity(0.05))
-                    .px_4()
-                    .py(px(10.))
-                    .text_size(px(TEXT_SM))
-                    .text_color(purple)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .children(self.ai.spinners.get(&AiKind::Review).cloned())
-                            .child("Generating walkthrough... This may take a few minutes."),
-                    )
-                    .child(
-                        ai_button(
-                            "walkthrough-review-cancel",
-                            IconName::CircleX.path(),
-                            "Cancel",
-                            p,
-                        )
-                        .on_click(cx.listener(
-                            |this, _: &ClickEvent, _, cx| this.cancel_ai(AiKind::Review, cx),
-                        )),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if let Some(error) = &review.error {
-            return Some(
-                div()
-                    .debug_selector(|| "walkthrough-review-error".into())
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(failure_box(format!("Review failed: {error}"), p)),
-                    )
-                    .child(
-                        ai_button(
-                            "walkthrough-review-retry",
-                            AppIcon::RefreshCw.path(),
-                            "Retry",
-                            p,
-                        )
-                        .on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.generate_review(cx)),
-                        ),
-                    )
-                    .into_any_element(),
-            );
-        }
-        let Some(data) = review.result.clone() else {
-            if !self.ai_tools_ready() {
-                return None;
-            }
-            return Some(
-                div()
-                    .debug_selector(|| "walkthrough-review-cta".into())
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_3()
-                    .rounded_lg()
-                    .border_1()
-                    .border_dashed()
-                    .border_color(p.border)
-                    .px_4()
-                    .py(px(10.))
-                    .child(icon(AppIcon::Sparkles.path(), 16.).text_color(purple.opacity(0.7)))
-                    .child(
-                        // Below its width the button wraps under the text.
-                        div()
-                            .flex_1()
-                            .min_w(px(180.))
-                            .text_size(px(TEXT_SM))
-                            .text_color(p.muted)
-                            .child("No AI walkthrough yet: a summary, file cohorts and inline findings."),
-                    )
-                    .child(
-                        super::ai_panels::purple_button(
-                            "walkthrough-generate",
-                            "Generate walkthrough",
-                            Some("E"),
-                            p,
-                        )
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.generate_review(cx))),
-                    )
-                    .into_any_element(),
-            );
-        };
-        let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(icon(AppIcon::Sparkles.path(), 12.).text_color(purple))
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(purple)
-                            .child("AI WALKTHROUGH"),
-                    ),
-            )
-            .child(meta_row(
-                data.cost,
-                data.duration,
-                Some(&data.created_at),
-                p,
-            ));
-        let mut panel = div()
-            .debug_selector(|| "walkthrough-review".into())
-            .flex()
-            .flex_col()
-            .gap_2()
-            .rounded_lg()
-            .border_1()
-            .border_color(purple.opacity(0.3))
-            .bg(purple.opacity(0.04))
-            .px_4()
-            .py(px(10.))
-            .child(header);
-        match data.structured() {
-            Some(structured) => {
-                panel = panel
-                    .child(
-                        div()
-                            .text_size(px(TEXT_SM))
-                            .child(markdown::render_markdown(
-                                &data.summary,
-                                "walkthrough-summary",
-                                window,
-                                cx,
-                            )),
-                    )
-                    .children(self.render_findings_summary(p, cx))
-                    .children(self.render_cohorts(structured, p, cx));
-            }
-            None => {
-                panel = panel.child(
-                    div()
-                        .debug_selector(|| "walkthrough-markdown".into())
-                        .child(markdown::render_markdown(
-                            &data.summary,
-                            "walkthrough-markdown",
-                            window,
-                            cx,
-                        )),
-                );
-            }
-        }
-        Some(panel.into_any_element())
-    }
-
     /// The cohort table: name, files (each opens in the diff), summary.
-    fn render_cohorts(
+    pub(super) fn render_cohorts(
         &self,
         review: &StructuredReview,
         p: Palette,

@@ -167,14 +167,15 @@ the detail tabs, the structured AI review and dropping AI events for another PR 
   or a page-size change clears the error, and auto-fill resumes.
 - **Detail tabs.** The page has React's tab set, except that Checks and Commits live in the
   rail. The centre column's tabs, each filling the column, are Walkthrough (React's
-  Description, with the AI summary, title and description panels and the AI walkthrough),
+  Description, with the AI summary, title and description panels),
   AI review & tour (React's AI Review and Code Tour on one tab), Files and Conversation
   (React's Comments, with Activity as a view in it). They run in the order the user asked
   for, Walkthrough, Files, Conversation, AI review, on keys 1-4. 5 and 6 focus Checks and
   Commits in the rail, 7 opens the code tour and 8 Conversation's Activity. React's keys
   were 1 Description, 2 Checks, 3 Comments, 4 Files, 5 Commits, 6 AI Review.
-- **Structured AI review.** Codex returns JSON (`--output-schema`), shown as summary,
-  cohorts and inline finding cards. Markdown reviews cached by the Go app still render.
+- **Structured AI review.** Codex returns JSON (`--output-schema`), shown on the AI review
+  tab as summary, finding counts, cohorts and a findings list, and in the diff as inline
+  finding cards. Markdown reviews cached by the Go app still render.
 - **Merge is always squash**, as the React detail page did. The method chooser is gone.
 - **AI events for another PR or a superseded run are dropped.** React's global events
   could show another PR's result.

@@ -81,6 +81,36 @@ impl Db {
         Ok(found.filter(|x| Utc::now() - x.created_at.0 <= AI_REVIEW_TTL))
     }
 
+    /// When each of `pr_node_ids` that has a cached review within [`AI_REVIEW_TTL`] was
+    /// reviewed, for the lists' AI indicator. One query per 500 IDs.
+    pub fn ai_reviewed_at(
+        &self,
+        pr_node_ids: &[String],
+    ) -> Result<std::collections::HashMap<String, GoTime>> {
+        let mut found = std::collections::HashMap::new();
+        for chunk in pr_node_ids.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT pr_node_id, created_at FROM ai_reviews WHERE pr_node_id IN ({marks})"
+            );
+            let rows: Vec<(String, GoTime)> = self
+                .with_conn(|c| {
+                    let mut stmt = c.prepare(&sql)?;
+                    stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
+                        Ok((r.get(0)?, r.get(1)?))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .context("ai reviewed at")?;
+            let now = Utc::now();
+            found.extend(
+                rows.into_iter()
+                    .filter(|(_, at)| now - at.0 <= AI_REVIEW_TTL),
+            );
+        }
+        Ok(found)
+    }
+
     pub fn delete_ai_review(&self, pr_node_id: &str) -> Result<()> {
         self.with_conn(|c| c.execute("DELETE FROM ai_reviews WHERE pr_node_id = ?", [pr_node_id]))
             .context("delete ai review")?;
@@ -103,6 +133,34 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use crate::storage::test_db;
+
+    #[test]
+    fn ai_reviewed_at_lists_only_cached_unexpired_reviews() {
+        let db = test_db();
+        db.save_ai_review("PR_1", "acme", "app", 1, "r", 0., 1)
+            .unwrap();
+        db.save_ai_review("PR_OLD", "acme", "app", 2, "r", 0., 1)
+            .unwrap();
+        db.with_conn(|c| {
+            c.execute(
+                "UPDATE ai_reviews SET created_at = datetime('now', '-8 days') WHERE pr_node_id = 'PR_OLD'",
+                [],
+            )
+        })
+        .unwrap();
+        let ids: Vec<String> = ["PR_1", "PR_OLD", "PR_NONE"].map(String::from).into();
+        let found = db.ai_reviewed_at(&ids).unwrap();
+        assert_eq!(found.keys().collect::<Vec<_>>(), [&"PR_1".to_string()]);
+        assert!(chrono::Utc::now() - found["PR_1"].0 < chrono::Duration::minutes(1));
+        assert!(db.ai_reviewed_at(&[]).unwrap().is_empty());
+
+        // More IDs than one query takes.
+        let many: Vec<String> = (0..1200)
+            .map(|i| format!("X{i}"))
+            .chain(["PR_1".to_string()])
+            .collect();
+        assert_eq!(db.ai_reviewed_at(&many).unwrap().len(), 1);
+    }
 
     #[test]
     fn ai_review_save_get_delete_expiry() {

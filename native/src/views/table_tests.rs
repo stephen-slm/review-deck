@@ -861,3 +861,40 @@ fn activating_the_window_focuses_the_list(cx: &mut TestAppContext) {
     // (The test window takes no keystrokes after a deactivation, so check the focus.)
     assert!(cx.update(|window, cx| table.read(cx).focus_handle(cx).is_focused(window)));
 }
+
+#[gpui::test]
+fn rows_with_a_cached_ai_review_show_the_sparkles(cx: &mut TestAppContext) {
+    let harness = harness();
+    my_prs(&harness.search);
+    reviews(&harness.search);
+    let db = harness.core.db();
+    db.save_ai_review("plain", "acme", "api", 1, "review", 0., 1)
+        .unwrap();
+    let (root, cx) = open(&harness, cx);
+    let table = table(&root, cx);
+    let reviewed = |table: &Entity<PrTable>, cx: &mut VisualTestContext, id: &str| {
+        cx.update(|_, cx| table.read(cx).ai_reviewed_at(id).is_some())
+    };
+    assert_eq!(visible(&root, cx), ["plain", "draft", "stacked"]);
+    assert!(reviewed(&table, cx, "plain"));
+    assert!(!reviewed(&table, cx, "draft"));
+    assert!(cx.debug_bounds("ai-reviewed-0").is_some(), "plain is row 0");
+
+    // A PR page generating or deleting a review refreshes the lists.
+    let state = state(&root, cx);
+    db.delete_ai_review("plain").unwrap();
+    db.save_ai_review("draft", "acme", "api", 2, "review", 0., 1)
+        .unwrap();
+    cx.update(|_, cx| state.update(cx, |state, cx| state.ai_reviews_changed(cx)));
+    cx.run_until_parked();
+    assert!(!reviewed(&table, cx, "plain"));
+    assert!(reviewed(&table, cx, "draft"));
+
+    // The other lists read it too.
+    db.save_ai_review("r2", "acme", "api", 2, "review", 0., 1)
+        .unwrap();
+    navigate(&root, Route::Reviews, cx);
+    let table = self::table(&root, cx);
+    assert!(reviewed(&table, cx, "r2"));
+    assert!(!reviewed(&table, cx, "r1"));
+}

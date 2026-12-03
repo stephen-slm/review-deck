@@ -1,6 +1,6 @@
-//! The pull request detail screen (`PRDetailPage.tsx`), in a CodeRabbit-style layout: a
-//! header, a collapsible walkthrough, the file tree beside the diff, and a right rail with
-//! reviewers, checks, labels, flags, commits and the review actions.
+//! The pull request detail screen (`PRDetailPage.tsx`): a header, the centre tabs
+//! (Walkthrough, Files with the tree beside the diff, Conversation, AI review), and a right
+//! rail with reviewers, checks, labels, flags, commits and the review actions.
 //!
 //! The PR renders at once from the loaded lists (`useFindPR`), then refreshes from GitHub on
 //! open and every `pr_refresh_interval_seconds`. A manual refresh reloads checks, commits,
@@ -117,14 +117,15 @@ pub fn bind_keys(cx: &mut App) {
 /// `h`/`l` cycle through them in that order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
-    /// The walkthrough: PR description and reviews (Task 15 adds the AI walkthrough).
+    /// The Walkthrough tab: AI summary, title and description panels, the PR description
+    /// and reviews.
     Description,
     Checks,
     /// Comments; Task 14b replaces the placeholder with threads and the timeline.
     Conversation,
     Files,
     Commits,
-    /// The AI review and code tour panels (Task 15); the walkthrough hosts them.
+    /// The AI review tab: the review (counts, cohorts, findings) and the code tour.
     Ai,
 }
 
