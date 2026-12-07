@@ -1365,6 +1365,7 @@ impl PrTable {
     ) -> AnyElement {
         let pr = &row.pr;
         let dark = badges::is_dark(cx);
+        let reviewing = self.state.read(cx).review_run(&pr.node_id).is_some();
         let merged = self.source.merged_timestamp();
         let mut cell = self.cell(column);
         if row.priority && column == Column::Number {
@@ -1388,21 +1389,45 @@ impl PrTable {
                             .child(app_icon(AppIcon::Layers, 12.).text_color(purple())),
                     )
                 })
-                .when_some(self.ai_reviewed.get(&pr.node_id).cloned(), |el, at| {
-                    let tip = format!(
-                        "AI review available ({})",
-                        review_deck_core::services::format::time_ago(*at, chrono::Utc::now())
-                    );
+                .when(reviewing, |el| {
                     el.child(
                         div()
-                            .id(SharedString::from(format!("ai-reviewed-{index}")))
-                            .debug_selector(move || format!("ai-reviewed-{index}"))
-                            .tooltip(move |window, cx| {
-                                gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                            .id(SharedString::from(format!("ai-reviewing-{index}")))
+                            .debug_selector(move || format!("ai-reviewing-{index}"))
+                            .tooltip(|window, cx| {
+                                gpui_component::tooltip::Tooltip::new("AI review running")
+                                    .build(window, cx)
                             })
-                            .child(app_icon(AppIcon::Sparkles, 12.).text_color(purple())),
+                            .child(
+                                Icon::default()
+                                    .path(IconName::LoaderCircle.path())
+                                    .size_3()
+                                    .text_color(purple()),
+                            ),
                     )
                 })
+                .when_some(
+                    self.ai_reviewed
+                        .get(&pr.node_id)
+                        .cloned()
+                        .filter(|_| !reviewing),
+                    |el, at| {
+                        let tip = format!(
+                            "AI review available ({})",
+                            review_deck_core::services::format::time_ago(*at, chrono::Utc::now())
+                        );
+                        el.child(
+                            div()
+                                .id(SharedString::from(format!("ai-reviewed-{index}")))
+                                .debug_selector(move || format!("ai-reviewed-{index}"))
+                                .tooltip(move |window, cx| {
+                                    gpui_component::tooltip::Tooltip::new(tip.clone())
+                                        .build(window, cx)
+                                })
+                                .child(app_icon(AppIcon::Sparkles, 12.).text_color(purple())),
+                        )
+                    },
+                )
                 .when(row.my_review, |el| {
                     el.child(
                         div()

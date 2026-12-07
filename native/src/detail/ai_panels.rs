@@ -5,9 +5,10 @@
 //! Each `start_*` on the [`AiBackend`] (the core's `WorkspaceService`) takes a callback that
 //! runs on a worker thread. Here every start binds its callback to this page's node ID and a
 //! generation number per task kind and forwards events over a channel to the page, which
-//! drops events for another PR or for a request since superseded. A cancelled run's own error
-//! still lands, as on the web page. The web page listened to global Wails events, so another
-//! PR's events could land on it.
+//! drops events for another PR or for a request since superseded. A cancelled run's own
+//! error still lands, as on the web page. The web page listened to global Wails events, so
+//! another PR's events could land on it. Review events go through the app state instead
+//! ([`crate::ai_reviews`]), so a review outlives its page.
 //!
 //! Generation is offered as the web page offered it: title and description only with a
 //! tracked local clone and both `gh` and `codex` installed; the review when `gh` and `codex`
@@ -15,15 +16,15 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
     AnyElement, AppContext, ClickEvent, Context, Div, Entity, FontWeight, Hsla, SharedString,
-    Stateful, Task, Window, div, prelude::*, px, rgb,
+    Stateful, Subscription, Task, Window, div, prelude::*, px, rgb,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{IconName, IconNamed};
@@ -89,7 +90,8 @@ pub trait AiBackend: Send + Sync {
         request: &StartRequest,
         on_event: AiCallback,
     ) -> Result<(), String>;
-    fn cancel(&self, kind: AiKind);
+    /// Cancels `kind`; a review only for `node_id`, as reviews of several PRs can run.
+    fn cancel(&self, kind: AiKind, node_id: &str);
     fn apply_title(&self, owner: &str, repo: &str, number: i64, title: &str) -> Result<(), String>;
     fn apply_description(
         &self,
@@ -124,9 +126,9 @@ impl AiBackend for WorkspaceService {
         .map_err(|e| e.to_string())
     }
 
-    fn cancel(&self, kind: AiKind) {
+    fn cancel(&self, kind: AiKind, node_id: &str) {
         match kind {
-            AiKind::Review => self.cancel_ai_review(),
+            AiKind::Review => self.cancel_ai_review(node_id),
             AiKind::Summary => self.cancel_ai_summary(),
             AiKind::Title => self.cancel_generate_title(),
             AiKind::Description => self.cancel_generate_description(),
@@ -289,16 +291,7 @@ pub enum WalkthroughView {
     Ai,
 }
 
-/// One task kind's request counter, shared with the worker that starts it, and the lock that
-/// orders a start against a cancel: a start whose request was cancelled (or superseded)
-/// before it reached the workspace is skipped, so no Codex run is orphaned.
-#[derive(Default)]
-pub struct AiSlot {
-    generation: AtomicU64,
-    /// The generation last cancelled; a start of it not yet sent is skipped.
-    cancelled: AtomicU64,
-    start: Mutex<()>,
-}
+pub use crate::ai_reviews::AiSlot;
 
 pub struct AiUi {
     pub(super) backend: Option<Arc<dyn AiBackend>>,
@@ -325,6 +318,9 @@ pub struct AiUi {
     pub(super) findings: super::findings::FindingsUi,
     /// The new-file lines a suggestion replaces, per finding, with the patch they came from.
     pub(super) old_lines: RefCell<HashMap<usize, OldLines>>,
+    /// When the running review started; it may have started on an earlier visit.
+    pub(super) review_started: Option<DateTime<chrono::Local>>,
+    _review_events: Option<Subscription>,
     _pump: Task<()>,
 }
 
@@ -378,12 +374,14 @@ impl AiUi {
             spinners,
             findings: Default::default(),
             old_lines: RefCell::new(HashMap::new()),
+            review_started: None,
+            _review_events: None,
             _pump: pump,
         }
     }
 
     pub fn generation(&self, kind: AiKind) -> u64 {
-        self.slots[&kind].generation.load(Ordering::SeqCst)
+        self.slots[&kind].generation()
     }
 
     fn bump(&mut self, kind: AiKind) -> u64 {
@@ -586,9 +584,6 @@ impl PrDetail {
                 self.set_review(data, digest.clone(), Default::default());
                 self.load_dismissed_for(digest, message.generation, cx);
                 review_changed = true;
-                // Saved before the event: the lists' indicators can show it.
-                self.state
-                    .update(cx, |state, cx| state.ai_reviews_changed(cx));
             }
             AiEvent::ReviewError { error } => ai.review.fail(error),
             AiEvent::SummaryStarted { .. } => ai.summary.begin(),
@@ -622,6 +617,28 @@ impl PrDetail {
         cx.notify();
     }
 
+    /// Shares this PR's review counter with the app state, picks up a review still running
+    /// from an earlier visit, and takes the review events the app state forwards.
+    pub(super) fn attach_background_review(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let slot = state.review_slot(&self.node_id);
+        let started = state.review_run(&self.node_id).map(|run| run.started);
+        self.ai.slots.insert(AiKind::Review, slot);
+        if let Some(started) = started {
+            self.ai.review.begin();
+            self.ai.review_started = Some(started);
+            self.sync_spinners(cx);
+        }
+        self.ai._review_events = Some(cx.subscribe(
+            &self.state,
+            |this, _, message: &AiMessage, cx| {
+                if message.kind == AiKind::Review {
+                    this.apply_ai_event(message.clone(), cx);
+                }
+            },
+        ));
+    }
+
     fn sync_spinners(&self, cx: &mut Context<Self>) {
         let color = purple();
         for kind in AiKind::ALL {
@@ -652,8 +669,16 @@ impl PrDetail {
             self.sync_blocks(cx);
         }
         self.sync_spinners(cx);
-        let tx = self.ai.tx.clone();
         let node = self.node_id.clone();
+        let tx = if kind == AiKind::Review {
+            let label = format!("{}/{}#{}", request.owner, request.repo, request.number);
+            self.ai.review_started = Some(chrono::Local::now());
+            self.state.update(cx, |state, cx| {
+                state.review_started(&node, generation, label, cx)
+            })
+        } else {
+            self.ai.tx.clone()
+        };
         let callback: AiCallback = Box::new(move |event| {
             let _ = tx.unbounded_send(AiMessage {
                 node_id: node.clone(),
@@ -683,6 +708,11 @@ impl PrDetail {
                         .update(cx, |state, cx| state.ai_reviews_changed(cx));
                 }
                 if let Err(error) = result {
+                    if kind == AiKind::Review {
+                        let node = this.node_id.clone();
+                        this.state
+                            .update(cx, |state, cx| state.review_stopped(&node, generation, cx));
+                    }
                     if this.ai.generation(kind) == generation {
                         this.ai.set_running(kind, false);
                         this.sync_spinners(cx);
@@ -707,7 +737,12 @@ impl PrDetail {
                 .store(slot.generation.load(Ordering::SeqCst), Ordering::SeqCst);
             // After a start in flight reached the workspace, or before it checks the flag.
             let _started = slot.start.lock().unwrap_or_else(|e| e.into_inner());
-            backend.cancel(kind);
+            backend.cancel(kind, &self.node_id);
+            if kind == AiKind::Review {
+                let (node, generation) = (self.node_id.clone(), slot.generation());
+                self.state
+                    .update(cx, |state, cx| state.review_stopped(&node, generation, cx));
+            }
         }
         self.ai.set_running(kind, false);
         self.sync_spinners(cx);
@@ -1660,6 +1695,13 @@ impl PrDetail {
         let review = &self.ai.review;
         let purple = purple();
         if review.running {
+            let started = self.ai.review_started.map(|at| {
+                format!(
+                    "Started {} ({}). It keeps running if you leave this page.",
+                    at.format("%H:%M"),
+                    running_for(at, chrono::Local::now())
+                )
+            });
             return centred_panel("ai-review-running", p)
                 .children(self.spinner(AiKind::Review))
                 .child(panel_text(
@@ -1667,6 +1709,15 @@ impl PrDetail {
                     "AI is analyzing the PR diff. This may take a few minutes.",
                     p,
                 ))
+                .when_some(started, |el, started| {
+                    el.child(
+                        div()
+                            .debug_selector(|| "ai-review-started".into())
+                            .text_size(px(TEXT_XS))
+                            .text_color(p.muted)
+                            .child(started),
+                    )
+                })
                 .child(
                     ai_button("ai-review-cancel", IconName::CircleX.path(), "Cancel", p).on_click(
                         cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -1834,6 +1885,17 @@ fn centred_panel(selector: &'static str, p: Palette) -> Div {
         .border_1()
         .border_color(p.border)
         .py_8()
+}
+
+/// "just now" or "running for 12 min".
+pub(super) fn running_for(
+    started: DateTime<chrono::Local>,
+    now: DateTime<chrono::Local>,
+) -> String {
+    match (now - started).num_minutes() {
+        ..=0 => "just now".into(),
+        minutes => format!("running for {minutes} min"),
+    }
 }
 
 fn panel_text(title: &'static str, detail: &'static str, p: Palette) -> Div {

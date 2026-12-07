@@ -1,6 +1,7 @@
 //! Cancellable child processes: the parts of Go's `context.WithTimeout` and
 //! `exec.CommandContext` the AI tasks use.
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
@@ -62,6 +63,11 @@ impl TaskCtx {
         }
         None
     }
+
+    /// Whether `other` is a clone of this context.
+    pub fn same(&self, other: &TaskCtx) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
 }
 
 /// One running task of a kind. Starting another cancels the previous one.
@@ -88,6 +94,47 @@ impl TaskSlot {
         if let Some(ctx) = cur.take() {
             ctx.cancel();
         }
+    }
+}
+
+/// One running task per key (a PR's node ID): starting a key cancels only that key's
+/// previous task, so tasks for different keys run side by side.
+#[derive(Debug, Default)]
+pub struct KeyedTaskSlots {
+    current: Mutex<HashMap<String, TaskCtx>>,
+}
+
+impl KeyedTaskSlots {
+    /// Cancel `key`'s running task, if any, and register a new one with `timeout`.
+    pub fn start(&self, key: &str, timeout: Duration) -> TaskCtx {
+        let mut cur = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = TaskCtx::with_timeout(timeout);
+        if let Some(old) = cur.insert(key.to_string(), ctx.clone()) {
+            old.cancel();
+        }
+        ctx
+    }
+
+    /// Cancel `key`'s running task, if any.
+    pub fn cancel(&self, key: &str) {
+        let mut cur = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ctx) = cur.remove(key) {
+            ctx.cancel();
+        }
+    }
+
+    /// Forget `ctx` once its task is done, unless a newer task replaced it.
+    pub fn finish(&self, key: &str, ctx: &TaskCtx) {
+        let mut cur = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        if cur.get(key).is_some_and(|c| c.same(ctx)) {
+            cur.remove(key);
+        }
+    }
+
+    /// Whether `key` has a task that is not done.
+    pub fn is_running(&self, key: &str) -> bool {
+        let cur = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        cur.get(key).is_some_and(|c| c.err().is_none())
     }
 }
 
@@ -288,6 +335,24 @@ mod tests {
         assert_eq!(b.err(), None);
         slot.cancel();
         assert_eq!(b.err(), Some(CtxErr::Canceled));
+    }
+
+    #[test]
+    fn keyed_slots_cancel_only_their_own_key() {
+        let slots = KeyedTaskSlots::default();
+        let a = slots.start("A", Duration::from_secs(60));
+        let b = slots.start("B", Duration::from_secs(60));
+        assert_eq!(a.err(), None);
+        let a2 = slots.start("A", Duration::from_secs(60));
+        assert_eq!(a.err(), Some(CtxErr::Canceled));
+        assert_eq!(b.err(), None);
+        slots.finish("A", &a);
+        assert!(slots.is_running("A"), "a stale finish keeps the newer task");
+        slots.finish("A", &a2);
+        assert!(!slots.is_running("A"));
+        slots.cancel("B");
+        assert_eq!(b.err(), Some(CtxErr::Canceled));
+        assert!(!slots.is_running("B"));
     }
 
     #[test]

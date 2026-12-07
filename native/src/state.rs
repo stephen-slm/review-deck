@@ -70,6 +70,8 @@ pub struct AppState {
     /// Staged review comments per PR (`draftReviewStore`): they outlive the detail page for
     /// the session, as the web store did.
     pub drafts: crate::detail::pending_review::DraftReviews,
+    /// AI reviews still running, which outlive the page that started them.
+    pub(crate) ai_reviews: crate::ai_reviews::AiReviews,
     generations: HashMap<SharedString, u64>,
     // The latest task per key; superseded ones are detached and their results ignored.
     tasks: HashMap<SharedString, Task<()>>,
@@ -103,6 +105,7 @@ impl AppState {
             prs: crate::prs::PrStore::default(),
             ai_reviews_revision: 0,
             drafts: Default::default(),
+            ai_reviews: Default::default(),
             generations: HashMap::new(),
             tasks: HashMap::new(),
         }

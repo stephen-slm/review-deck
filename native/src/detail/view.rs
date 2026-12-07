@@ -492,6 +492,7 @@ impl PrDetail {
             _poll: Task::ready(()),
             _subscriptions: subscriptions,
         };
+        this.attach_background_review(cx);
         if this.core.is_none() {
             return this;
         }

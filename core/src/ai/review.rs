@@ -246,7 +246,8 @@ impl WorkspaceService {
     }
 
     /// Start a Codex review of a PR. Emits `ReviewStarted`, then `ReviewResult` or
-    /// `ReviewError`. Cancels any running review.
+    /// `ReviewError`. Cancels a review of the same PR that is still running; reviews of
+    /// other PRs keep running.
     pub fn start_ai_review(
         &self,
         repo_owner: &str,
@@ -259,7 +260,8 @@ impl WorkspaceService {
         let custom = self.db.get_setting("ai_review_prompt").ok().flatten();
         let request = review_request(custom.as_deref());
         let timeout = ai_review_timeout(&self.db);
-        let ctx = self.review.start(timeout);
+        let ctx = self.review.start(pr_node_id, timeout);
+        let slots = Arc::clone(&self.review);
 
         let db = Arc::clone(&self.db);
         let (owner, name, node_id) = (
@@ -268,48 +270,59 @@ impl WorkspaceService {
             pr_node_id.to_string(),
         );
         thread::spawn(move || {
-            on_event(AiEvent::ReviewStarted { pr_number });
-            let error = |error: String| on_event(AiEvent::ReviewError { error });
+            // A closure, so every early return still reaches `finish`.
+            let run = || {
+                on_event(AiEvent::ReviewStarted { pr_number });
+                let error = |error: String| on_event(AiEvent::ReviewError { error });
 
-            let diff = match fetch_diff(&ctx, &db, &repo.local_path, &owner, &name, pr_number) {
-                Ok(d) => d,
-                Err(e) => return error(e),
-            };
-            let result = run_codex(&ctx, &repo.local_path, &diff, &request);
-            if ctx.err() == Some(CtxErr::DeadlineExceeded) {
-                return error(format!(
-                    "Codex review timed out ({} minute limit)",
-                    timeout.as_secs() / 60
-                ));
-            }
-            let out = match result {
-                Ok(o) => o,
-                Err(e) => return error(e),
-            };
+                let diff = match fetch_diff(&ctx, &db, &repo.local_path, &owner, &name, pr_number) {
+                    Ok(d) => d,
+                    Err(e) => return error(e),
+                };
+                let result = run_codex(&ctx, &repo.local_path, &diff, &request);
+                if ctx.err() == Some(CtxErr::DeadlineExceeded) {
+                    return error(format!(
+                        "Codex review timed out ({} minute limit)",
+                        timeout.as_secs() / 60
+                    ));
+                }
+                let out = match result {
+                    Ok(o) => o,
+                    Err(e) => return error(e),
+                };
 
-            if !node_id.is_empty() {
-                let _ = db.save_ai_review(
-                    &node_id,
-                    &owner,
-                    &name,
-                    pr_number,
-                    &out.text,
-                    out.cost,
-                    out.duration_ms,
-                );
-            }
-            on_event(AiEvent::ReviewResult {
-                review: out.text,
-                cost: out.cost,
-                duration_ms: out.duration_ms,
-                created_at: now_rfc3339(),
-            });
+                if !node_id.is_empty() {
+                    let _ = db.save_ai_review(
+                        &node_id,
+                        &owner,
+                        &name,
+                        pr_number,
+                        &out.text,
+                        out.cost,
+                        out.duration_ms,
+                    );
+                }
+                on_event(AiEvent::ReviewResult {
+                    review: out.text,
+                    cost: out.cost,
+                    duration_ms: out.duration_ms,
+                    created_at: now_rfc3339(),
+                });
+            };
+            run();
+            slots.finish(&node_id, &ctx);
         });
         Ok(())
     }
 
-    pub fn cancel_ai_review(&self) {
-        self.review.cancel();
+    /// Cancel the PR's running review, if any.
+    pub fn cancel_ai_review(&self, pr_node_id: &str) {
+        self.review.cancel(pr_node_id);
+    }
+
+    /// Whether a review of the PR is running.
+    pub fn is_ai_review_running(&self, pr_node_id: &str) -> bool {
+        self.review.is_running(pr_node_id)
     }
 }
 

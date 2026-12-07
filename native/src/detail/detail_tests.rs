@@ -168,7 +168,7 @@ pub(super) fn state(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<A
 }
 
 /// Opens the detail route without letting background work run.
-fn navigate_detail(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<PrDetail> {
+pub(super) fn navigate_detail(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<PrDetail> {
     let state = state(root, cx);
     cx.update(|_, cx| {
         state.update(cx, |state, cx| {

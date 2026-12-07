@@ -8,7 +8,7 @@ use gpui::{Entity, Focusable, Modifiers, TestAppContext, VisualTestContext};
 use review_deck_core::ai::{AiEvent, AiReviewResult, AiSummaryResult, ToolAvailability};
 
 use super::ai_panels::{AiBackend, AiCallback, AiKind, AiMessage, StartRequest, WalkthroughView};
-use super::detail_tests::{Harness, NODE, harness, open_detail, toasts};
+use super::detail_tests::{Harness, NODE, harness, navigate_detail, open_detail, toasts};
 use super::diff_model::Side;
 use super::diff_pane::BlockAnchor;
 use super::findings::{dismiss_key, review_digest};
@@ -72,7 +72,7 @@ impl AiBackend for FakeAi {
         self.callbacks.lock().unwrap().insert(kind, cb);
         Ok(())
     }
-    fn cancel(&self, kind: AiKind) {
+    fn cancel(&self, kind: AiKind, _node_id: &str) {
         self.calls.lock().unwrap().push(format!("cancel {kind:?}"));
     }
     fn apply_title(&self, o: &str, r: &str, n: i64, title: &str) -> Result<(), String> {
@@ -738,4 +738,92 @@ fn generating_or_deleting_a_review_refreshes_the_lists(cx: &mut TestAppContext) 
     cx.update(|_, cx| view.update(cx, |view, cx| view.delete_review(cx)));
     cx.run_until_parked();
     assert!(revision(cx) > generated);
+}
+
+/// The fake workspace on a page opened again for the PR.
+fn reopen(root: &Entity<Root>, fake: Arc<FakeAi>, cx: &mut VisualTestContext) -> Entity<PrDetail> {
+    let view = navigate_detail(root, cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_ai_environment(
+                ToolAvailability {
+                    gh: true,
+                    codex: true,
+                },
+                Some("/tmp/app".into()),
+                cx,
+            );
+            view.set_ai_backend(fake, cx);
+        });
+        view.read(cx).focus_handle(cx).focus(window);
+    });
+    cx.run_until_parked();
+    view
+}
+
+#[gpui::test]
+fn a_review_keeps_running_after_leaving_its_page(cx: &mut TestAppContext) {
+    let harness = harness();
+    let fake = Arc::new(FakeAi::default());
+    let (root, view, cx) = open(&harness, fake.clone(), cx);
+    let state = cx.update(|_, cx| root.read(cx).state().clone());
+    let result = || AiEvent::ReviewResult {
+        review: STRUCTURED.into(),
+        cost: 0.,
+        duration_ms: 1000,
+        created_at: "2026-12-03T00:00:00Z".into(),
+    };
+    let running =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| state.read(cx).review_run(NODE).is_some());
+    let leave = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.navigate(crate::route::Route::MyPrs, cx)
+            })
+        });
+        cx.run_until_parked();
+    };
+
+    cx.update(|_, cx| view.update(cx, |view, cx| view.generate_review(cx)));
+    cx.run_until_parked();
+    assert!(running(cx));
+    drop(view);
+    leave(cx);
+    assert!(running(cx), "leaving the page does not stop the review");
+    assert!(!fake.calls().iter().any(|c| c.starts_with("cancel")));
+
+    // Back on the page: the review shows as running, then its result lands there.
+    let view = reopen(&root, fake.clone(), cx);
+    assert!(cx.update(|_, cx| view.read(cx).ai().review.running));
+    cx.simulate_keystrokes("4");
+    assert!(rendered(cx, "ai-review-running"));
+    assert!(rendered(cx, "ai-review-started"));
+    fake.emit(AiKind::Review, result());
+    cx.run_until_parked();
+    assert!(!running(cx));
+    assert_eq!(cx.update(|_, cx| view.read(cx).visible_findings().len()), 2);
+    assert!(
+        toasts(&root, cx).is_empty(),
+        "no toast on the review's own page"
+    );
+
+    // Finishing while away: a toast says so, and the page shows the saved review.
+    cx.update(|_, cx| view.update(cx, |view, cx| view.generate_review(cx)));
+    cx.run_until_parked();
+    drop(view);
+    leave(cx);
+    *fake.review.lock().unwrap() = Some(STRUCTURED.into());
+    fake.emit(AiKind::Review, result());
+    cx.run_until_parked();
+    assert!(!running(cx));
+    assert_eq!(
+        toasts(&root, cx),
+        [(
+            "AI review of acme/app#7 is ready. Click to open.".to_string(),
+            ToastKind::Success
+        )]
+    );
+    let view = reopen(&root, fake.clone(), cx);
+    assert!(!cx.update(|_, cx| view.read(cx).ai().review.running));
+    assert_eq!(cx.update(|_, cx| view.read(cx).visible_findings().len()), 2);
 }

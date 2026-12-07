@@ -179,6 +179,11 @@ the detail tabs, the structured AI review and dropping AI events for another PR 
 - **Merge is always squash**, as the React detail page did. The method chooser is gone.
 - **AI events for another PR or a superseded run are dropped.** React's global events
   could show another PR's result.
+- **AI reviews run in the background, one per PR.** Go kept a single review slot, so
+  starting a review cancelled the review of any other PR. Native keeps one slot per PR.
+  Leaving the page does not stop a review. Coming back shows it running, or shows the
+  saved result. A review that finishes while its page is closed raises a toast that opens
+  the PR, and the lists mark PRs whose review is running.
 - **Excluded repositories apply to all-repos searches.** Go applied them only to the
   per-org searches, which no live page used. Native adds `-repo:` qualifiers to every list
   and poller search, so the setting has an effect.

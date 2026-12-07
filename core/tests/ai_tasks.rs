@@ -174,26 +174,29 @@ fn ai_tasks_end_to_end() {
         }
     );
 
-    // Starting a review supersedes the running one.
+    // Reviews of different PRs run side by side; restarting one PR's review cancels only it.
+    let cancelled = || AiEvent::ReviewError {
+        error: "cancelled".into(),
+    };
     let (cb1, rx1) = channel();
     svc.start_ai_review("acme", "app", 7, "PR_7", cb1).unwrap();
     next(&rx1);
     std::thread::sleep(Duration::from_millis(300));
     let (cb2, rx2) = channel();
     svc.start_ai_review("acme", "app", 8, "PR_8", cb2).unwrap();
-    assert_eq!(
-        next(&rx1),
-        AiEvent::ReviewError {
-            error: "cancelled".into()
-        }
-    );
     assert_eq!(next(&rx2), AiEvent::ReviewStarted { pr_number: 8 });
+    assert!(rx1.recv_timeout(Duration::from_millis(300)).is_err());
+    assert!(svc.is_ai_review_running("PR_7") && svc.is_ai_review_running("PR_8"));
+
+    let (cb3, rx3) = channel();
+    svc.start_ai_review("acme", "app", 7, "PR_7", cb3).unwrap();
+    assert_eq!(next(&rx1), cancelled());
+    assert_eq!(next(&rx3), AiEvent::ReviewStarted { pr_number: 7 });
     std::thread::sleep(Duration::from_millis(300));
-    svc.cancel_ai_review();
-    assert_eq!(
-        next(&rx2),
-        AiEvent::ReviewError {
-            error: "cancelled".into()
-        }
-    );
+    svc.cancel_ai_review("PR_8");
+    assert_eq!(next(&rx2), cancelled());
+    assert!(svc.is_ai_review_running("PR_7") && !svc.is_ai_review_running("PR_8"));
+    svc.cancel_ai_review("PR_7");
+    assert_eq!(next(&rx3), cancelled());
+    assert!(!svc.is_ai_review_running("PR_7"));
 }

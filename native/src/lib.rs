@@ -3,6 +3,7 @@
 #![deny(clippy::disallowed_methods)]
 
 pub mod activity;
+pub mod ai_reviews;
 pub mod app;
 pub mod assets;
 pub mod debug_log;

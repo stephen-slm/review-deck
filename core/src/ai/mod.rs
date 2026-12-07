@@ -25,7 +25,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use crate::gitutil;
 use crate::storage::{Db, TrackedRepo};
 use crate::{Error, Result};
-use process::{CtxErr, RunError, TaskCtx, TaskSlot};
+use process::{CtxErr, KeyedTaskSlots, RunError, TaskCtx, TaskSlot};
 
 pub use review::{AiReview, Cohort, Finding, Severity, StructuredReview};
 pub use title::ticket_prefix;
@@ -152,7 +152,8 @@ impl AiEvent {
 /// Local checkout, terminal and AI task actions (Go's `WorkspaceService`).
 pub struct WorkspaceService {
     db: Arc<Db>,
-    review: TaskSlot,
+    /// One review per PR: reviews of different PRs run side by side.
+    review: Arc<KeyedTaskSlots>,
     description: TaskSlot,
     title: TaskSlot,
     summary: TaskSlot,
@@ -162,7 +163,7 @@ impl WorkspaceService {
     pub fn new(db: Arc<Db>) -> Self {
         Self {
             db,
-            review: TaskSlot::default(),
+            review: Arc::default(),
             description: TaskSlot::default(),
             title: TaskSlot::default(),
             summary: TaskSlot::default(),
