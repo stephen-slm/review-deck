@@ -384,7 +384,7 @@ fn structured_and_legacy_reviews_render_differently(cx: &mut TestAppContext) {
     let counts = cx.debug_bounds("findings-summary").unwrap();
     let cohorts = cx.debug_bounds("walkthrough-cohorts").unwrap();
     let list = cx.debug_bounds("findings-list").unwrap();
-    assert!(counts.bottom() <= cohorts.top() && cohorts.bottom() <= list.top());
+    assert!(counts.bottom() <= list.top() && list.bottom() <= cohorts.top());
     // A cohort's file opens the diff at it.
     click(cx, "cohort-file-0-0");
     assert_eq!(cx.update(|_, cx| view.read(cx).section()), Section::Files);

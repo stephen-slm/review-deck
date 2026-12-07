@@ -54,8 +54,8 @@ Uses the [Codex CLI](https://developers.openai.com/codex/cli/) and the
 [GitHub CLI](https://cli.github.com/). It needs a local clone of the repository.
 
 - **AI review** (`E`, on the AI review tab, `4`): a structured review with a
-  summary, finding counts, cohorts of related files, and findings tagged
-  Potential issue, Refactor suggestion or Nitpick. Findings show inline in the
+  summary, finding counts, findings tagged Potential issue, Refactor
+  suggestion or Nitpick, and cohorts of related files. Findings show inline in the
   diff, each with **Add to review**, **Copy prompt for AI agent** and
   **Dismiss**. Reviews cached in the older markdown format still render.
 - **Summary**: a short TL;DR of the PR.

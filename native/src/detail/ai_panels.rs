@@ -1818,10 +1818,10 @@ impl PrDetail {
                     window,
                     cx,
                 )))
-                // Counts with the diff filter, and the file cohorts, above the findings.
+                // Counts with the diff filter, then the findings, above the file cohorts.
                 .children(self.render_findings_summary(p, cx))
-                .children(self.render_cohorts(structured, p, cx))
                 .child(self.render_findings_list(structured, p, cx))
+                .children(self.render_cohorts(structured, p, cx))
                 .into_any_element(),
             None => card(p)
                 .debug_selector(|| "ai-review-markdown".into())
