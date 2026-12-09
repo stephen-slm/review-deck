@@ -95,6 +95,7 @@ fn context<'a>(
         hidden_count: 0,
         detail: None,
         ready_drafts: 0,
+        mergeable: 0,
         page_action,
     }
 }

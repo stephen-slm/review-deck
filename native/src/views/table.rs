@@ -23,6 +23,7 @@ use gpui::{
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Icon, IconName, IconNamed, Sizable};
 use review_deck_core::github::models::PullRequest;
+use review_deck_core::services::Core;
 use review_deck_core::services::clipboard::{CopyGrouping, format_prs, format_single_pr};
 use review_deck_core::services::filters::{self, TableFilters};
 use review_deck_core::services::flags;
@@ -67,6 +68,7 @@ actions!(
         CopySelection,
         HideSelected,
         MarkSelectedReady,
+        MergeSelected,
         ToggleDrafts,
         ToggleStacked,
         ToggleApproved,
@@ -807,11 +809,65 @@ impl PrTable {
             .collect()
     }
 
-    /// The palette's bulk Mark Ready for Review: marks each of [`Self::ready_targets`] in
-    /// turn, leaves visual mode, then reports in a toast and refreshes the lists.
+    /// The selected PRs (or the cursor row) the row's merge button would merge.
+    pub fn merge_targets(&self) -> Vec<PullRequest> {
+        if !self.source.can_merge() {
+            return Vec::new();
+        }
+        let (prs, _) = self.targets();
+        prs.into_iter().filter(can_merge).collect()
+    }
+
+    /// The palette's bulk Mark Ready for Review, on [`Self::ready_targets`].
     fn mark_selected_ready(&mut self, cx: &mut Context<Self>) {
         let viewer = self.state.read(cx).viewer_login().to_owned();
         let prs = self.ready_targets(&viewer);
+        self.run_bulk(
+            prs,
+            Bulk {
+                done: "ready for review",
+                verb: "Marked",
+                failed: "Could not mark ready for review",
+            },
+            |core, pr| {
+                core.pull_requests()
+                    .mark_ready_for_review(&pr.node_id)
+                    .map_err(|e| e.to_string())
+            },
+            cx,
+        );
+    }
+
+    /// The palette's bulk merge: squash-merges each of [`Self::merge_targets`], as the
+    /// row's merge button does.
+    fn merge_selected(&mut self, cx: &mut Context<Self>) {
+        let prs = self.merge_targets();
+        self.run_bulk(
+            prs,
+            Bulk {
+                done: "",
+                verb: "Merged",
+                failed: "Could not merge",
+            },
+            |core, pr| {
+                core.pull_requests()
+                    .merge_pr(&pr.node_id, "SQUASH")
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            },
+            cx,
+        );
+    }
+
+    /// Runs `op` on each PR in turn (later ones still run when one fails), leaves visual
+    /// mode, then reports in a toast and refreshes the lists.
+    fn run_bulk(
+        &mut self,
+        prs: Vec<PullRequest>,
+        text: Bulk,
+        op: fn(&Core, &PullRequest) -> std::result::Result<(), String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(core) = self.state.read(cx).core.clone() else {
             return;
         };
@@ -823,31 +879,15 @@ impl PrTable {
         let total = prs.len();
         let work = cx.background_spawn(async move {
             prs.iter()
-                .filter_map(|pr| {
-                    core.pull_requests()
-                        .mark_ready_for_review(&pr.node_id)
-                        .err()
-                        .map(|e| format!("#{}: {e}", pr.number))
-                })
+                .filter_map(|pr| op(&core, pr).err().map(|e| format!("#{}: {e}", pr.number)))
                 .collect::<Vec<_>>()
         });
         cx.spawn(async move |this, cx| {
             let errors = work.await;
             this.update(cx, |this, cx| {
-                let done = total - errors.len();
-                let (text, kind) = match (done, errors.first()) {
-                    (_, None) => (ready_message(done), ToastKind::Success),
-                    (0, Some(error)) => (
-                        format!("Could not mark ready for review: {error}"),
-                        ToastKind::Error,
-                    ),
-                    (_, Some(error)) => (
-                        format!("{}; {} failed: {error}", ready_message(done), errors.len()),
-                        ToastKind::Error,
-                    ),
-                };
+                let (message, kind) = text.message(total - errors.len(), &errors);
                 this.state.update(cx, |state, cx| {
-                    state.toast(text, kind, cx);
+                    state.toast(message, kind, cx);
                 });
                 this.refresh(cx);
             })
@@ -1075,10 +1115,39 @@ fn named_icon(icon: IconName, size: f32) -> Icon {
     Icon::default().path(icon.path()).size(px(size))
 }
 
-/// "Marked 1 PR ready for review" or "Marked 3 PRs ready for review".
-fn ready_message(count: usize) -> String {
-    let plural = if count == 1 { "" } else { "s" };
-    format!("Marked {count} PR{plural} ready for review")
+/// The row's merge button applies: an open, mergeable PR that is approved or needs no
+/// review.
+fn can_merge(pr: &PullRequest) -> bool {
+    !pr.is_draft
+        && pr.state == "OPEN"
+        && pr.mergeable == "MERGEABLE"
+        && (pr.review_decision == "APPROVED" || pr.review_decision.is_empty())
+}
+
+/// A bulk action's toast text.
+struct Bulk {
+    /// After the count: "Marked 2 PRs ready for review".
+    done: &'static str,
+    verb: &'static str,
+    /// When every PR failed.
+    failed: &'static str,
+}
+
+impl Bulk {
+    fn message(&self, done: usize, errors: &[String]) -> (String, ToastKind) {
+        let plural = if done == 1 { "" } else { "s" };
+        let summary = format!("{} {done} PR{plural} {}", self.verb, self.done)
+            .trim_end()
+            .to_string();
+        match (done, errors.first()) {
+            (_, None) => (summary, ToastKind::Success),
+            (0, Some(error)) => (format!("{}: {error}", self.failed), ToastKind::Error),
+            (_, Some(error)) => (
+                format!("{summary}; {} failed: {error}", errors.len()),
+                ToastKind::Error,
+            ),
+        }
+    }
 }
 
 /// Tailwind `blue-500`, the visual-selection colour.
@@ -1647,11 +1716,7 @@ impl PrTable {
         cx: &mut Context<Self>,
     ) -> Div {
         let pr = &row.pr;
-        let can_merge = self.source.can_merge()
-            && !pr.is_draft
-            && pr.state == "OPEN"
-            && pr.mergeable == "MERGEABLE"
-            && (pr.review_decision == "APPROVED" || pr.review_decision.is_empty());
+        let can_merge = self.source.can_merge() && can_merge(pr);
         let merging = self.merging.as_deref() == Some(pr.node_id.as_str());
         let copied = self.copied.as_ref().is_some_and(|(k, _)| *k == pr.node_id);
         let tooltip = |text: &'static str| {
@@ -1990,6 +2055,7 @@ impl Render for PrTable {
             .on_action(
                 cx.listener(|this, _: &MarkSelectedReady, _, cx| this.mark_selected_ready(cx)),
             )
+            .on_action(cx.listener(|this, _: &MergeSelected, _, cx| this.merge_selected(cx)))
             .when(can_hide, |el| {
                 el.on_action(cx.listener(|this, _: &HideSelected, _, cx| {
                     if let Some(row) = this.selected.and_then(|i| this.computed.rows.get(i)) {

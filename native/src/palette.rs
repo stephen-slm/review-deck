@@ -294,6 +294,8 @@ pub struct CommandContext<'a> {
     pub detail: Option<DetailContext>,
     /// On a list: the selected PRs (or the cursor row) that are the viewer's open drafts.
     pub ready_drafts: usize,
+    /// On a list: the selected PRs (or the cursor row) the row's merge button would merge.
+    pub mergeable: usize,
     /// The action the focused screen handles for a page command, if any.
     pub page_action: &'a dyn Fn(PageCommand) -> Option<Box<dyn Action>>,
 }
@@ -476,6 +478,17 @@ pub fn build_commands(ctx: &CommandContext) -> Vec<Command> {
                 PR_ACTIONS,
                 AppIcon::CircleDot,
                 CommandKind::Dispatch(Box::new(table::MarkSelectedReady)),
+            ));
+        }
+        if ctx.mergeable > 0 {
+            let plural = if ctx.mergeable == 1 { "" } else { "s" };
+            cmds.push(Command::new(
+                "pr:merge-selected",
+                format!("Squash and Merge {} PR{plural}", ctx.mergeable),
+                "",
+                PR_ACTIONS,
+                AppIcon::GitMerge,
+                CommandKind::Dispatch(Box::new(table::MergeSelected)),
             ));
         }
         if ctx.hidden_count > 0 {
@@ -1235,6 +1248,7 @@ pub fn commands_for(
     state: &AppState,
     detail: Option<&Entity<PrDetail>>,
     ready_drafts: usize,
+    mergeable: usize,
     page_action: &dyn Fn(PageCommand) -> Option<Box<dyn Action>>,
     cx: &App,
 ) -> Vec<Command> {
@@ -1262,6 +1276,7 @@ pub fn commands_for(
         hidden_count: state.prs.settings.hidden.len(),
         detail,
         ready_drafts,
+        mergeable,
         page_action,
     })
 }

@@ -22,7 +22,8 @@ review, beside a rail of reviewers, checks and actions.
 - Filters: drafts (`t`), stacked PRs (`s`), approved by me (`f`), hidden
   review requests (`x`), bot authors, and a review age window (1–90 days).
 - Visual select (`v`), pick (`Space`), copy (`c`), open selected in GitHub (`o`).
-- Mark selected drafts ready for review from the command palette (`Cmd+K`).
+- From the command palette (`Cmd+K`), mark the selected drafts ready for review or
+  squash-merge the selected mergeable PRs.
 - A sparkles mark on PRs with a cached AI review (kept for 7 days).
 
 ### PR detail

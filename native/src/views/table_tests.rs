@@ -955,3 +955,62 @@ fn cmd_k_marks_the_selected_drafts_ready_for_review(cx: &mut TestAppContext) {
     let table = table(&root, cx);
     cx.update(|_, cx| assert!(table.read(cx).selected_indices().is_empty()));
 }
+
+#[gpui::test]
+fn cmd_k_merges_the_selected_mergeable_prs(cx: &mut TestAppContext) {
+    let harness = harness();
+    let ok = json!({"mergeable": "MERGEABLE", "reviewDecision": "APPROVED"});
+    harness.search.page(
+        "author:octocat is:open",
+        "",
+        vec![
+            node("a", 1, "api", 4, ok.clone()),
+            node("blocked", 2, "api", 3, json!({"mergeable": "CONFLICTING"})),
+            node("b", 3, "api", 2, ok.clone()),
+            node(
+                "draft",
+                4,
+                "api",
+                1,
+                json!({"isDraft": true, "mergeable": "MERGEABLE"}),
+            ),
+        ],
+        None,
+        4,
+    );
+    let (root, cx) = open(&harness, cx);
+    assert_eq!(visible(&root, cx), ["a", "blocked", "b", "draft"]);
+
+    // Only the two rows the merge button would merge are offered, and merged in turn.
+    keys(cx, "j v shift-g");
+    keys(cx, "cmd-k");
+    cx.simulate_input("squash and merge 2");
+    cx.run_until_parked();
+    keys(cx, "enter");
+    assert_eq!(*harness.search.merges.lock().unwrap(), ["a", "b"]);
+    let state = state(&root, cx);
+    let toasts = |cx: &mut VisualTestContext| -> Vec<String> {
+        cx.update(|_, cx| {
+            state
+                .read(cx)
+                .toasts
+                .items()
+                .iter()
+                .map(|t| t.message.to_string())
+                .collect()
+        })
+    };
+    assert_eq!(toasts(cx), ["Merged 2 PRs"]);
+
+    // A failure is reported, with the PR it was for.
+    *harness.search.merge_error.lock().unwrap() = Some("Base branch was modified");
+    keys(cx, "g g");
+    keys(cx, "cmd-k");
+    cx.simulate_input("squash and merge 1");
+    cx.run_until_parked();
+    keys(cx, "enter");
+    assert_eq!(
+        toasts(cx).last().map(String::as_str),
+        Some("Could not merge: #1: merge pull request: Base branch was modified")
+    );
+}

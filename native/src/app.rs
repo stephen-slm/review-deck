@@ -287,13 +287,18 @@ impl Root {
         let available = palette::available_page_actions(window, cx);
         let detail = self.detail_view();
         let viewer = self.state.read(cx).viewer_login().to_owned();
-        let ready_drafts = self
-            .list_table(cx)
-            .map_or(0, |table| table.read(cx).ready_targets(&viewer).len());
+        let (ready_drafts, mergeable) = self.list_table(cx).map_or((0, 0), |table| {
+            let table = table.read(cx);
+            (
+                table.ready_targets(&viewer).len(),
+                table.merge_targets().len(),
+            )
+        });
         let commands = palette::commands_for(
             self.state.read(cx),
             detail.as_ref(),
             ready_drafts,
+            mergeable,
             &|command| available.get(&command).map(|action| action.boxed_clone()),
             cx,
         );
