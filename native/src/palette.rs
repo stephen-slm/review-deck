@@ -292,6 +292,8 @@ pub struct CommandContext<'a> {
     pub hidden_count: usize,
     /// The detail page's PR, when it is loaded (`findPRByNodeId`).
     pub detail: Option<DetailContext>,
+    /// On a list: the selected PRs (or the cursor row) that are the viewer's open drafts.
+    pub ready_drafts: usize,
     /// The action the focused screen handles for a page command, if any.
     pub page_action: &'a dyn Fn(PageCommand) -> Option<Box<dyn Action>>,
 }
@@ -463,6 +465,17 @@ pub fn build_commands(ctx: &CommandContext) -> Vec<Command> {
                 FILTERS,
                 AppIcon::X,
                 kind,
+            ));
+        }
+        if ctx.ready_drafts > 0 {
+            let plural = if ctx.ready_drafts == 1 { "" } else { "s" };
+            cmds.push(Command::new(
+                "pr:mark-selected-ready",
+                format!("Mark {} Draft{plural} Ready for Review", ctx.ready_drafts),
+                "",
+                PR_ACTIONS,
+                AppIcon::CircleDot,
+                CommandKind::Dispatch(Box::new(table::MarkSelectedReady)),
             ));
         }
         if ctx.hidden_count > 0 {
@@ -1221,6 +1234,7 @@ impl Render for CommandPalette {
 pub fn commands_for(
     state: &AppState,
     detail: Option<&Entity<PrDetail>>,
+    ready_drafts: usize,
     page_action: &dyn Fn(PageCommand) -> Option<Box<dyn Action>>,
     cx: &App,
 ) -> Vec<Command> {
@@ -1247,6 +1261,7 @@ pub fn commands_for(
         appearance: state.appearance,
         hidden_count: state.prs.settings.hidden.len(),
         detail,
+        ready_drafts,
         page_action,
     })
 }

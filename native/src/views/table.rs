@@ -37,6 +37,7 @@ use crate::route::Route;
 use crate::state::AppState;
 use crate::theme::{CODE_FONT_FAMILY, Palette};
 use crate::ui::badges::{self, ChecksStatus};
+use crate::ui::toast::ToastKind;
 use crate::views::{TEXT_SM, TEXT_XS};
 
 pub const KEY_CONTEXT: &str = "PrTable";
@@ -65,6 +66,7 @@ actions!(
         TogglePick,
         CopySelection,
         HideSelected,
+        MarkSelectedReady,
         ToggleDrafts,
         ToggleStacked,
         ToggleApproved,
@@ -793,6 +795,67 @@ impl PrTable {
         self.state.read(cx).prs.settings.thresholds
     }
 
+    /// The selected PRs (or the cursor row) that are open drafts `viewer` opened, which
+    /// Mark Ready for Review applies to.
+    pub fn ready_targets(&self, viewer: &str) -> Vec<PullRequest> {
+        if viewer.is_empty() {
+            return Vec::new();
+        }
+        let (prs, _) = self.targets();
+        prs.into_iter()
+            .filter(|pr| pr.is_draft && pr.state == "OPEN" && pr.author == viewer)
+            .collect()
+    }
+
+    /// The palette's bulk Mark Ready for Review: marks each of [`Self::ready_targets`] in
+    /// turn, leaves visual mode, then reports in a toast and refreshes the lists.
+    fn mark_selected_ready(&mut self, cx: &mut Context<Self>) {
+        let viewer = self.state.read(cx).viewer_login().to_owned();
+        let prs = self.ready_targets(&viewer);
+        let Some(core) = self.state.read(cx).core.clone() else {
+            return;
+        };
+        if prs.is_empty() {
+            return;
+        }
+        self.exit_visual();
+        cx.notify();
+        let total = prs.len();
+        let work = cx.background_spawn(async move {
+            prs.iter()
+                .filter_map(|pr| {
+                    core.pull_requests()
+                        .mark_ready_for_review(&pr.node_id)
+                        .err()
+                        .map(|e| format!("#{}: {e}", pr.number))
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let errors = work.await;
+            this.update(cx, |this, cx| {
+                let done = total - errors.len();
+                let (text, kind) = match (done, errors.first()) {
+                    (_, None) => (ready_message(done), ToastKind::Success),
+                    (0, Some(error)) => (
+                        format!("Could not mark ready for review: {error}"),
+                        ToastKind::Error,
+                    ),
+                    (_, Some(error)) => (
+                        format!("{}; {} failed: {error}", ready_message(done), errors.len()),
+                        ToastKind::Error,
+                    ),
+                };
+                this.state.update(cx, |state, cx| {
+                    state.toast(text, kind, cx);
+                });
+                this.refresh(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// `c`: copy the selection (or the cursor row) grouped by repo, then leave visual mode.
     fn copy_selection(&mut self, cx: &mut Context<Self>) {
         let (prs, _) = self.targets();
@@ -1010,6 +1073,12 @@ pub fn local_time(at: DateTime<Utc>) -> String {
 
 fn named_icon(icon: IconName, size: f32) -> Icon {
     Icon::default().path(icon.path()).size(px(size))
+}
+
+/// "Marked 1 PR ready for review" or "Marked 3 PRs ready for review".
+fn ready_message(count: usize) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("Marked {count} PR{plural} ready for review")
 }
 
 /// Tailwind `blue-500`, the visual-selection colour.
@@ -1918,6 +1987,9 @@ impl Render for PrTable {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &CopySelection, _, cx| this.copy_selection(cx)))
+            .on_action(
+                cx.listener(|this, _: &MarkSelectedReady, _, cx| this.mark_selected_ready(cx)),
+            )
             .when(can_hide, |el| {
                 el.on_action(cx.listener(|this, _: &HideSelected, _, cx| {
                     if let Some(row) = this.selected.and_then(|i| this.computed.rows.get(i)) {

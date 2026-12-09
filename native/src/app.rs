@@ -257,6 +257,16 @@ impl Root {
         self.shortcuts.as_ref()
     }
 
+    /// The PR table of the list screen shown, if one is.
+    fn list_table(&self, cx: &App) -> Option<Entity<crate::views::table::PrTable>> {
+        match &self.screen {
+            Some(Screen::MyPrs(view)) => Some(view.read(cx).table().clone()),
+            Some(Screen::Reviews(view)) => Some(view.read(cx).table().clone()),
+            Some(Screen::Flagged(view)) => Some(view.read(cx).table().clone()),
+            _ => None,
+        }
+    }
+
     fn detail_view(&self) -> Option<Entity<PrDetail>> {
         match &self.screen {
             Some(Screen::Detail(view, _)) => Some(view.clone()),
@@ -276,9 +286,14 @@ impl Root {
         }
         let available = palette::available_page_actions(window, cx);
         let detail = self.detail_view();
+        let viewer = self.state.read(cx).viewer_login().to_owned();
+        let ready_drafts = self
+            .list_table(cx)
+            .map_or(0, |table| table.read(cx).ready_targets(&viewer).len());
         let commands = palette::commands_for(
             self.state.read(cx),
             detail.as_ref(),
+            ready_drafts,
             &|command| available.get(&command).map(|action| action.boxed_clone()),
             cx,
         );

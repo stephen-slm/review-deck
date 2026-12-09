@@ -40,6 +40,8 @@ struct SearchTransport {
     merges: Arc<Mutex<Vec<String>>>,
     /// When set, `mergePullRequest` fails with this message.
     merge_error: Arc<Mutex<Option<&'static str>>>,
+    /// Node IDs passed to `markPullRequestReadyForReview`.
+    readied: Arc<Mutex<Vec<String>>>,
 }
 
 impl SearchTransport {
@@ -103,6 +105,14 @@ impl Transport for SearchTransport {
                 Some(message) => json!({"errors": [{"message": message}]}).to_string(),
                 None => json!({"data": {"mergePullRequest": {"pullRequest": {"state": "MERGED", "merged": true}}}}).to_string(),
             }));
+        }
+        if request.query.contains("markPullRequestReadyForReview") {
+            let id = vars["input"]["pullRequestId"].as_str().unwrap_or_default();
+            self.readied.lock().unwrap().push(id.to_string());
+            return Ok(json_response(
+                &json!({"data": {"markPullRequestReadyForReview": {"pullRequest": {"id": id}}}})
+                    .to_string(),
+            ));
         }
         if !request.query.contains("search(") {
             return Ok(json_response(r#"{"data":{}}"#));
@@ -897,4 +907,51 @@ fn rows_with_a_cached_ai_review_show_the_sparkles(cx: &mut TestAppContext) {
     let table = self::table(&root, cx);
     assert!(reviewed(&table, cx, "r2"));
     assert!(!reviewed(&table, cx, "r1"));
+}
+
+#[gpui::test]
+fn cmd_k_marks_the_selected_drafts_ready_for_review(cx: &mut TestAppContext) {
+    let harness = harness();
+    let mine = |extra: Value| {
+        let mut extra = extra;
+        extra["author"] = json!({"login": "octocat"});
+        extra
+    };
+    harness.search.page(
+        "author:octocat is:open",
+        "",
+        vec![
+            node("d1", 1, "api", 4, mine(json!({"isDraft": true}))),
+            node("plain", 2, "api", 3, mine(json!({}))),
+            node("d2", 3, "api", 2, mine(json!({"isDraft": true}))),
+            node("theirs", 4, "api", 1, json!({"isDraft": true})),
+        ],
+        None,
+        4,
+    );
+    let (root, cx) = open(&harness, cx);
+    assert_eq!(visible(&root, cx), ["d1", "plain", "d2", "theirs"]);
+    let before = harness.search.searches_at("");
+
+    // Every row selected: only the viewer's two open drafts are offered.
+    keys(cx, "j v shift-g");
+    keys(cx, "cmd-k");
+    cx.simulate_input("mark 2 drafts");
+    cx.run_until_parked();
+    keys(cx, "enter");
+    assert_eq!(*harness.search.readied.lock().unwrap(), ["d1", "d2"]);
+    let state = state(&root, cx);
+    let toasts: Vec<_> = cx.update(|_, cx| {
+        state
+            .read(cx)
+            .toasts
+            .items()
+            .iter()
+            .map(|t| t.message.to_string())
+            .collect()
+    });
+    assert_eq!(toasts, ["Marked 2 PRs ready for review"]);
+    assert!(harness.search.searches_at("") > before, "the list reloads");
+    let table = table(&root, cx);
+    cx.update(|_, cx| assert!(table.read(cx).selected_indices().is_empty()));
 }

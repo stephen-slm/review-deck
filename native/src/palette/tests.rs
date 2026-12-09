@@ -94,6 +94,7 @@ fn context<'a>(
         appearance: Appearance::System,
         hidden_count: 0,
         detail: None,
+        ready_drafts: 0,
         page_action,
     }
 }
@@ -104,6 +105,26 @@ fn all_page_actions(command: PageCommand) -> Option<Box<dyn Action>> {
 
 fn ids(commands: &[Command]) -> Vec<&str> {
     commands.iter().map(|c| c.id.as_ref()).collect()
+}
+
+#[test]
+fn selected_drafts_offer_a_bulk_mark_ready() {
+    let mut ctx = context(Route::MyPrs, &all_page_actions);
+    assert!(!ids(&build_commands(&ctx)).contains(&"pr:mark-selected-ready"));
+    ctx.ready_drafts = 3;
+    let commands = build_commands(&ctx);
+    let command = commands
+        .iter()
+        .find(|c| c.id.as_ref() == "pr:mark-selected-ready")
+        .expect("offered");
+    assert_eq!(command.label.as_ref(), "Mark 3 Drafts Ready for Review");
+    ctx.ready_drafts = 1;
+    let commands = build_commands(&ctx);
+    assert!(
+        commands
+            .iter()
+            .any(|c| c.label.as_ref() == "Mark 1 Draft Ready for Review")
+    );
 }
 
 #[test]
