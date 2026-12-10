@@ -206,12 +206,13 @@ impl TableSource {
         }
     }
 
-    /// The rows before table filters (`data`): the Reviews page merges its lists, drops
-    /// filtered authors and puts priorities first.
+    /// The rows before table filters (`data`), in the page's default order: the Reviews
+    /// page merges its lists, drops filtered authors and puts priorities first, each
+    /// oldest-created first; the My PRs pages show the newest-created first.
     pub fn data(self, store: &PrStore, viewer_login: &str) -> Vec<PullRequest> {
         match self {
-            Self::MyOpen => store.items(ListKey::MyPrs).to_vec(),
-            Self::MyMerged => store.items(ListKey::MyRecentMerged).to_vec(),
+            Self::MyOpen => filters::newest_first(store.items(ListKey::MyPrs)),
+            Self::MyMerged => filters::newest_first(store.items(ListKey::MyRecentMerged)),
             Self::Reviews => {
                 let just_me = store.settings.reviews_just_me;
                 let merged = filters::merge_review_lists(
@@ -221,7 +222,10 @@ impl TableSource {
                     just_me,
                 );
                 let kept = filters::exclude_authors(&merged, &store.settings.filtered_review_users);
-                filters::sort_by_priority(&kept, &store.settings.priority_names)
+                filters::sort_by_priority(
+                    &filters::oldest_first(&kept),
+                    &store.settings.priority_names,
+                )
             }
             Self::Flagged => store.flagged(),
         }

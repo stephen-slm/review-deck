@@ -144,7 +144,7 @@ impl Transport for SearchTransport {
     }
 }
 
-/// A search node in `acme/<repo>`; `day` orders creation (newest first within a repo).
+/// A search node in `acme/<repo>`; `day` is its creation date, which orders the rows.
 fn node(id: &str, number: i64, repo: &str, day: u32, extra: Value) -> Value {
     let mut node = json!({
         "id": id,
@@ -407,8 +407,8 @@ fn reviews(search: &SearchTransport) {
         "review-requested:octocat",
         "",
         vec![
-            node("r1", 1, "api", 2, json!({})),
-            node("r2", 2, "api", 1, json!({})),
+            node("r1", 1, "api", 1, json!({})),
+            node("r2", 2, "api", 2, json!({})),
         ],
         None,
         2,

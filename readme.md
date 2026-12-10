@@ -15,7 +15,7 @@ review, beside a rail of reviewers, checks and actions.
 
 - **My PRs**: your open PRs and those merged in the last 14 days (`1`/`2`).
 - **Reviews**: PRs waiting for your review and PRs you have reviewed, with
-  priority sorting and flagged rows highlighted.
+  priority PRs first, then oldest-created first, and flagged rows highlighted.
 - **Flagged**: PRs matching your flag rules, with a Reason column.
 - Server-side pagination, sortable columns, search, size badges (XS–XL) and
   +/− columns. When filters leave a page short, the table fetches more pages.

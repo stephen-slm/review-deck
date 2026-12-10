@@ -2,7 +2,7 @@
 //!
 //! The pipeline the Reviews page used is:
 //! [`merge_review_lists`] → [`exclude_authors`] (`filtered_review_users`) →
-//! [`sort_by_priority`] → [`TableFilters::apply`] → [`group_by_teams`] or
+//! [`oldest_first`] → [`sort_by_priority`] → [`TableFilters::apply`] → [`group_by_teams`] or
 //! [`group_by_repo`]. [`TableFilters::should_fetch_more`] is the page auto-fill rule.
 
 use std::collections::{HashMap, HashSet};
@@ -211,6 +211,20 @@ pub fn is_priority(pr: &PullRequest, names: &HashSet<String>) -> bool {
             .any(|r| names.contains(&r.reviewer))
 }
 
+/// The oldest-created PRs first: the Reviews page's order before any column sort.
+pub fn oldest_first(prs: &[PullRequest]) -> Vec<PullRequest> {
+    let mut sorted = prs.to_vec();
+    sorted.sort_by_key(|pr| pr.created_at.0);
+    sorted
+}
+
+/// The newest-created PRs first: the other pages' order before any column sort.
+pub fn newest_first(prs: &[PullRequest]) -> Vec<PullRequest> {
+    let mut sorted = prs.to_vec();
+    sorted.sort_by_key(|pr| std::cmp::Reverse(pr.created_at.0));
+    sorted
+}
+
 /// Stable sort putting priority PRs first (`sortedItems`).
 pub fn sort_by_priority(prs: &[PullRequest], names: &HashSet<String>) -> Vec<PullRequest> {
     let mut sorted = prs.to_vec();
@@ -366,8 +380,8 @@ pub fn group_by_teams(
 }
 
 /// Group rows by `owner/name` (`groupByRepo`): repos in alphabetical order (like
-/// `localeCompare`: case-insensitive first), PRs newest-created first within each repo.
-/// Ties keep their incoming order.
+/// `localeCompare`: case-insensitive first), PRs in their incoming order within each repo,
+/// so the page's default order and any column sort carry through.
 pub fn group_by_repo(prs: &[PullRequest]) -> Vec<PrGroup> {
     let mut keys: Vec<String> = Vec::new();
     let mut buckets: HashMap<String, Vec<PullRequest>> = HashMap::new();
@@ -388,8 +402,7 @@ pub fn group_by_repo(prs: &[PullRequest]) -> Vec<PrGroup> {
     });
     keys.into_iter()
         .map(|key| {
-            let mut prs = buckets.remove(&key).unwrap_or_default();
-            prs.sort_by_key(|pr| std::cmp::Reverse(pr.created_at));
+            let prs = buckets.remove(&key).unwrap_or_default();
             PrGroup { label: key, prs }
         })
         .collect()
@@ -593,6 +606,28 @@ mod tests {
     }
 
     #[test]
+    fn oldest_first_orders_by_creation_not_update() {
+        let at = |id: &str, created: &str, updated: &str| {
+            let mut p = pr(id);
+            p.created_at = created
+                .parse::<chrono::DateTime<chrono::Utc>>()
+                .unwrap()
+                .into();
+            p.updated_at = updated
+                .parse::<chrono::DateTime<chrono::Utc>>()
+                .unwrap()
+                .into();
+            p
+        };
+        let prs = vec![
+            at("new", "2026-03-01T00:00:00Z", "2026-03-02T00:00:00Z"),
+            at("old", "2026-01-01T00:00:00Z", "2026-04-01T00:00:00Z"),
+            at("mid", "2026-02-01T00:00:00Z", "2026-02-01T00:00:00Z"),
+        ];
+        assert_eq!(ids(&oldest_first(&prs)), ["old", "mid", "new"]);
+    }
+
+    #[test]
     fn priority_sort_is_stable() {
         let mut by_lead = pr("lead-author");
         by_lead.author = "lead".into();
@@ -665,7 +700,7 @@ mod tests {
     }
 
     #[test]
-    fn repo_grouping_sorts_repos_and_newest_first() {
+    fn repo_grouping_sorts_repos_and_keeps_row_order() {
         let at = |day| GoTime(Utc.with_ymd_and_hms(2026, 11, day, 0, 0, 0).unwrap());
         let mk = |id: &str, owner: &str, repo: &str, day| PullRequest {
             created_at: at(day),
@@ -687,7 +722,7 @@ mod tests {
         assert_eq!(
             summary,
             [
-                ("acme/Alpha", vec!["a2", "a1"]),
+                ("acme/Alpha", vec!["a1", "a2"]),
                 ("acme/beta", vec!["b1"]),
                 ("acme/zeta", vec!["z1"]),
             ]
