@@ -445,7 +445,8 @@ impl PrTable {
             search,
             scroll: UniformListScrollHandle::new(),
             sorting: None,
-            local_hide_stacked: None,
+            // The Reviews page starts with stacked PRs hidden; the toggle still shows them.
+            local_hide_stacked: source.is_reviews().then_some(true),
             local_hide_drafts: None,
             hide_approved: false,
             selected: None,
