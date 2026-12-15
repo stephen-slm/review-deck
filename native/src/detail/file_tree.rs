@@ -34,6 +34,7 @@ actions!(
         PreviousRow,
         CollapseRow,
         ExpandRow,
+        FocusDiff,
         ActivateRow,
         FocusFilter,
         LeaveFilter
@@ -50,7 +51,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("left", CollapseRow, tree),
         KeyBinding::new("h", CollapseRow, tree),
         KeyBinding::new("right", ExpandRow, tree),
-        KeyBinding::new("l", ExpandRow, tree),
+        KeyBinding::new("l", FocusDiff, tree),
         KeyBinding::new("enter", ActivateRow, tree),
         KeyBinding::new("/", FocusFilter, tree),
         KeyBinding::new("escape", LeaveFilter, Some(FILTER_CONTEXT)),
@@ -64,6 +65,8 @@ pub enum FileTreeEvent {
     Selected(String),
     /// Enter on a file: expand and scroll to it, and move focus into the diff.
     Opened(String),
+    /// `l` away from a file: move focus into the diff.
+    FocusDiff,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -532,6 +535,17 @@ impl FileTree {
         self.choose(row, false, cx);
     }
 
+    /// `l`: opens the file under the cursor in the diff, or just moves focus there.
+    fn focus_diff(&mut self, cx: &mut Context<Self>) {
+        match self
+            .cursor
+            .and_then(|row| self.rows.get(row).map(|kind| (row, kind)))
+        {
+            Some((row, TreeRow::File { .. })) => self.choose(row, true, cx),
+            _ => cx.emit(FileTreeEvent::FocusDiff),
+        }
+    }
+
     fn horizontal(&mut self, expand: bool, cx: &mut Context<Self>) {
         let Some(index) = self.cursor else {
             return;
@@ -770,6 +784,7 @@ impl Render for FileTree {
             .on_action(cx.listener(|this, _: &PreviousRow, _, cx| this.move_cursor(false, cx)))
             .on_action(cx.listener(|this, _: &CollapseRow, _, cx| this.horizontal(false, cx)))
             .on_action(cx.listener(|this, _: &ExpandRow, _, cx| this.horizontal(true, cx)))
+            .on_action(cx.listener(|this, _: &FocusDiff, _, cx| this.focus_diff(cx)))
             .on_action(cx.listener(|this, _: &ActivateRow, _, cx| {
                 if let Some(row) = this.cursor {
                     this.choose(row, true, cx);
@@ -1151,7 +1166,7 @@ mod tests {
             ));
             assert_eq!(tree.rows().len(), 6);
         });
-        cx.simulate_keystrokes("l l");
+        cx.simulate_keystrokes("right right");
         tree.read_with(cx, |tree, _| {
             assert_eq!(tree.rows().len(), 7);
             assert_eq!(tree.cursor(), Some(2));
@@ -1163,5 +1178,14 @@ mod tests {
         );
         cx.simulate_keystrokes("k k k up");
         tree.read_with(cx, |tree, _| assert_eq!(tree.cursor(), Some(2)));
+
+        // l hands focus to the diff: opening a file, or as is from a folder.
+        cx.simulate_keystrokes("l");
+        assert_eq!(
+            events.borrow().last(),
+            Some(&FileTreeEvent::Opened("pkg/models/health.rs".into()))
+        );
+        cx.simulate_keystrokes("k k l");
+        assert_eq!(events.borrow().last(), Some(&FileTreeEvent::FocusDiff));
     }
 }

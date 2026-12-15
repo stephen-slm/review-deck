@@ -92,7 +92,9 @@ Press `?` on any page for its shortcuts.
 | `Enter`/`l` | Open |
 | `1`–`4` | PR page: Walkthrough, Files, Conversation, AI review |
 | `5`/`6`, `7` | PR page: Checks, Commits; Activity |
-| `h`/`l` | Switch tab or section |
+| `h`/`l` | Switch tab or section; on Files, focus the tree or the diff |
+| `j`/`k`, `Shift+J`/`K` | Diff: next/previous hunk, next/previous file |
+| `Ctrl+D`/`U`, `↓`/`↑` | Diff: half a page, a few lines |
 | `n`/`N` | Next / previous page |
 | `/` | Search |
 | `R` | Refresh |

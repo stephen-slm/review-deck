@@ -41,6 +41,10 @@ const PINNED_HEADER_INSET: f32 = 12.;
 const CARD_INSET: f32 = 12.;
 /// DiffView.tsx expands the first 20 files and collapses the rest for performance.
 const AUTO_EXPANDED_FILES: usize = 20;
+/// How far the arrow keys scroll: three code lines.
+const LINE_STEP: f32 = CODE_LINE_HEIGHT * 3.;
+/// Where `j`/`k` leave a hunk header: below the pinned file header, with some breathing room.
+const HUNK_TARGET: f32 = FILE_HEADER_HEIGHT + PINNED_HEADER_INSET + 24.;
 
 actions!(
     diff_pane,
@@ -48,6 +52,15 @@ actions!(
         ToggleSelectedFile,
         NextFile,
         PreviousFile,
+        NextHunk,
+        PreviousHunk,
+        HalfPageDown,
+        HalfPageUp,
+        LinesDown,
+        LinesUp,
+        DiffTop,
+        DiffBottom,
+        FocusTree,
         Find,
         NextMatch,
         PreviousMatch,
@@ -67,8 +80,19 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("space", ToggleSelectedFile, pane),
         KeyBinding::new("z", ToggleSelectedFile, pane),
         KeyBinding::new("enter", ToggleSelectedFile, pane),
-        KeyBinding::new("j", NextFile, pane),
-        KeyBinding::new("k", PreviousFile, pane),
+        // j/k step through hunks, Shift+J/K through files, Ctrl+D/U by half a page and the
+        // arrows by a few lines; h hands focus back to the file tree.
+        KeyBinding::new("j", NextHunk, pane),
+        KeyBinding::new("k", PreviousHunk, pane),
+        KeyBinding::new("shift-j", NextFile, pane),
+        KeyBinding::new("shift-k", PreviousFile, pane),
+        KeyBinding::new("ctrl-d", HalfPageDown, pane),
+        KeyBinding::new("ctrl-u", HalfPageUp, pane),
+        KeyBinding::new("down", LinesDown, pane),
+        KeyBinding::new("up", LinesUp, pane),
+        KeyBinding::new("g g", DiffTop, pane),
+        KeyBinding::new("shift-g", DiffBottom, pane),
+        KeyBinding::new("h", FocusTree, pane),
         KeyBinding::new(&format!("{modifier}-f"), Find, Some(KEY_CONTEXT)),
         KeyBinding::new(&format!("{modifier}-g"), NextMatch, Some(KEY_CONTEXT)),
         KeyBinding::new(
@@ -106,6 +130,8 @@ pub enum DiffPaneEvent {
         path: String,
     },
     SinceLastReviewToggled(bool),
+    /// `h`: move focus back to the file tree.
+    FocusTree,
 }
 
 /// Where an inline block sits: below a diff line, or below the file header when the line is
@@ -745,8 +771,100 @@ impl DiffPane {
     fn reveal_row(&self, row: usize) {
         self.list.scroll_to(ListOffset {
             item_ix: row,
-            offset_in_item: px(-(FILE_HEADER_HEIGHT + PINNED_HEADER_INSET + 24.)),
+            offset_in_item: px(-HUNK_TARGET),
         });
+    }
+
+    /// Rows `j`/`k` stop at, with how far below the viewport top each one settles: file headers
+    /// at the top, hunk headers under the pinned header. A file's first hunk is skipped, as its
+    /// header already shows it.
+    fn stops(&self) -> Vec<(usize, Pixels)> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter_map(|(row, kind)| match kind {
+                DiffRow::File(_) => Some((row, px(0.))),
+                DiffRow::Hunk { .. }
+                    if !matches!(
+                        row.checked_sub(1).map(|r| &self.rows[r]),
+                        Some(DiffRow::File(_))
+                    ) =>
+                {
+                    Some((row, px(HUNK_TARGET)))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// `j`/`k`: scrolls the next or previous hunk or file header into place, selecting its file.
+    fn step_hunk(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let stops = self.stops();
+        let top = self.list.logical_scroll_top().item_ix;
+        let viewport = self.list.viewport_bounds().top();
+        // Where a measured stop sits relative to where it would settle; unmeasured is None.
+        let displacement = |row: usize, target: Pixels| {
+            self.list
+                .bounds_for_item(row)
+                .map(|bounds| bounds.top() - (viewport + target))
+        };
+        let slack = px(2.);
+        let bottom = self.list.viewport_bounds().bottom();
+        let at_bottom = self.rows.len().checked_sub(1).is_some_and(|last| {
+            self.list
+                .bounds_for_item(last)
+                .is_some_and(|end| end.bottom() <= bottom + slack)
+        });
+        if forward && at_bottom {
+            // Nothing further can scroll into place: step the selection to the next file.
+            self.move_selection(true, cx);
+            return;
+        }
+        let next = if forward {
+            stops.iter().find(|&&(row, target)| {
+                row >= top && displacement(row, target).is_none_or(|d| d > slack)
+            })
+        } else {
+            stops.iter().rev().find(|&&(row, target)| {
+                row < top || displacement(row, target).is_some_and(|d| d < -slack)
+            })
+        };
+        let Some(&(row, target)) = next else {
+            return;
+        };
+        self.list.scroll_to(ListOffset {
+            item_ix: row,
+            offset_in_item: -target,
+        });
+        if let Some(file) = self
+            .sections
+            .iter()
+            .find(|s| (s.header..=s.end).contains(&row))
+        {
+            self.select_index(file.file, cx);
+        }
+        cx.notify();
+    }
+
+    fn scroll_lines(&mut self, distance: Pixels, cx: &mut Context<Self>) {
+        self.list.scroll_by(distance);
+        cx.notify();
+    }
+
+    fn half_page(&self) -> Pixels {
+        (self.list.viewport_bounds().size.height / 2.).max(px(LINE_STEP))
+    }
+
+    fn scroll_to_edge(&mut self, bottom: bool, cx: &mut Context<Self>) {
+        let row = if bottom { self.rows.len() } else { 0 };
+        self.list.scroll_to(ListOffset {
+            item_ix: row,
+            offset_in_item: px(0.),
+        });
+        if !self.files.is_empty() {
+            self.select_index(if bottom { self.files.len() - 1 } else { 0 }, cx);
+        }
+        cx.notify();
     }
 
     fn move_selection(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -2318,6 +2436,25 @@ impl Render for DiffPane {
             .on_action(cx.listener(|this, _: &ToggleSelectedFile, _, cx| this.toggle_selected(cx)))
             .on_action(cx.listener(|this, _: &NextFile, _, cx| this.move_selection(true, cx)))
             .on_action(cx.listener(|this, _: &PreviousFile, _, cx| this.move_selection(false, cx)))
+            .on_action(cx.listener(|this, _: &NextHunk, _, cx| this.step_hunk(true, cx)))
+            .on_action(cx.listener(|this, _: &PreviousHunk, _, cx| this.step_hunk(false, cx)))
+            .on_action(cx.listener(|this, _: &HalfPageDown, _, cx| {
+                let distance = this.half_page();
+                this.scroll_lines(distance, cx)
+            }))
+            .on_action(cx.listener(|this, _: &HalfPageUp, _, cx| {
+                let distance = this.half_page();
+                this.scroll_lines(-distance, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &LinesDown, _, cx| this.scroll_lines(px(LINE_STEP), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &LinesUp, _, cx| this.scroll_lines(px(-LINE_STEP), cx)),
+            )
+            .on_action(cx.listener(|this, _: &DiffTop, _, cx| this.scroll_to_edge(false, cx)))
+            .on_action(cx.listener(|this, _: &DiffBottom, _, cx| this.scroll_to_edge(true, cx)))
+            .on_action(cx.listener(|_, _: &FocusTree, _, cx| cx.emit(DiffPaneEvent::FocusTree)))
             .on_action(cx.listener(|this, _: &Find, window, cx| this.open_search(window, cx)))
             .on_action(cx.listener(|this, _: &NextMatch, _, cx| this.move_match(false, cx)))
             .on_action(cx.listener(|this, _: &PreviousMatch, _, cx| this.move_match(true, cx)))
@@ -2546,13 +2683,13 @@ mod tests {
         cx.simulate_keystrokes("space");
         pane.read_with(cx, |pane, _| assert!(pane.is_expanded("src/a.rs")));
         assert_eq!(rows(&pane, cx), expanded);
-        cx.simulate_keystrokes("j z");
+        cx.simulate_keystrokes("shift-j z");
         pane.read_with(cx, |pane, _| {
             assert_eq!(pane.selected_path(), Some("src/b.rs"));
             assert!(!pane.is_expanded("src/b.rs"));
         });
 
-        // j scrolled b to the top; bring a back before clicking its header.
+        // Shift+J scrolled b to the top; bring a back before clicking its header.
         pane.update(cx, |pane, cx| pane.scroll_to_file("src/a.rs", cx));
         cx.run_until_parked();
         let viewed = cx.debug_bounds("viewed-0").unwrap();
@@ -2569,6 +2706,70 @@ mod tests {
             pane.expand_all(cx);
         });
         assert_eq!(rows(&pane, cx), expanded);
+    }
+
+    #[gpui::test]
+    fn j_and_k_step_through_hunks_and_files(cx: &mut TestAppContext) {
+        let (pane, cx) = open(cx);
+        let hunk = |start: u32| {
+            let body: String = (0..40).map(|i| format!(" line {i}\n")).collect();
+            format!("@@ -{start},41 +{start},41 @@\n-old\n+new\n{body}")
+        };
+        let long = format!("{}{}{}", hunk(1), hunk(100), hunk(200));
+        pane.update(cx, |pane, cx| {
+            pane.set_files(
+                vec![pr_file("src/a.rs", &long), pr_file("src/b.rs", &long)],
+                cx,
+            )
+        });
+        cx.update(|window, cx| pane.read(cx).focus.focus(window));
+        cx.run_until_parked();
+        let stops = pane.read_with(cx, |pane, _| pane.stops());
+        // a's header, its second and third hunks; then b's.
+        assert_eq!(stops.len(), 6);
+        let settled = |cx: &mut VisualTestContext, at: usize| {
+            pane.read_with(cx, |pane, _| {
+                let (row, target) = stops[at];
+                let top = pane.list.viewport_bounds().top();
+                let bounds = pane.list.bounds_for_item(row).expect("stop is drawn");
+                (bounds.top() - (top + target)).abs() < px(1.)
+            })
+        };
+        let selected = |cx: &mut VisualTestContext| {
+            pane.read_with(cx, |pane, _| pane.selected_path().map(str::to_owned))
+        };
+
+        cx.simulate_keystrokes("j");
+        assert!(settled(cx, 1));
+        assert_eq!(selected(cx).as_deref(), Some("src/a.rs"));
+        cx.simulate_keystrokes("j");
+        assert!(settled(cx, 2));
+        cx.simulate_keystrokes("j");
+        assert!(settled(cx, 3));
+        assert_eq!(selected(cx).as_deref(), Some("src/b.rs"));
+        cx.simulate_keystrokes("k k");
+        assert!(settled(cx, 1));
+        assert_eq!(selected(cx).as_deref(), Some("src/a.rs"));
+        cx.simulate_keystrokes("k");
+        assert!(settled(cx, 0));
+
+        cx.simulate_keystrokes("shift-j");
+        assert!(settled(cx, 3));
+        cx.simulate_keystrokes("shift-g");
+        assert_eq!(selected(cx).as_deref(), Some("src/b.rs"));
+        cx.simulate_keystrokes("g g");
+        assert!(settled(cx, 0));
+        assert_eq!(selected(cx).as_deref(), Some("src/a.rs"));
+
+        let top = |cx: &mut VisualTestContext| {
+            pane.read_with(cx, |pane, _| pane.list.scroll_px_offset_for_scrollbar().y)
+        };
+        cx.simulate_keystrokes("down");
+        assert_eq!(top(cx), px(-LINE_STEP));
+        cx.simulate_keystrokes("ctrl-d");
+        assert!(top(cx) < px(-LINE_STEP * 2.));
+        cx.simulate_keystrokes("ctrl-u up");
+        assert_eq!(top(cx), px(0.));
     }
 
     #[gpui::test]

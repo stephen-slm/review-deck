@@ -92,6 +92,18 @@ pub const DETAIL_HINTS: &[Hint] = &[
     hint("d", "request changes"),
 ];
 
+/// The Files tab: the tree on the left, the diff on the right.
+pub const FILES_HINTS: &[Hint] = &[
+    hint("j/k", "next/prev hunk (tree: next/prev file)"),
+    hint("Shift+J/K", "next/prev file"),
+    hint("Ctrl+D/U", "half page down/up"),
+    hint("\u{2193}/\u{2191}", "scroll a few lines"),
+    hint("gg/G", "top/bottom of the diff"),
+    hint("h/l", "focus tree/diff"),
+    hint("\u{2190}/\u{2192}", "tree: collapse/expand folder"),
+    hint("z/Space", "fold file"),
+];
+
 pub const SETTINGS_HINTS: &[Hint] = &[
     hint("j/k", "scroll page"),
     hint("h/l", "prev/next tab"),
@@ -114,6 +126,10 @@ pub fn hint_groups(route: &Route) -> Vec<HintGroup> {
             HintGroup {
                 title: "PR Detail",
                 hints: DETAIL_HINTS,
+            },
+            HintGroup {
+                title: "Files",
+                hints: FILES_HINTS,
             },
             global,
         ],
@@ -300,7 +316,7 @@ mod tests {
             titles(Route::Detail {
                 node_id: "PR_1".into()
             }),
-            ["PR Detail", "Global"]
+            ["PR Detail", "Files", "Global"]
         );
         assert_eq!(
             titles(Route::Reviews),

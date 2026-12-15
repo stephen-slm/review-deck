@@ -418,6 +418,7 @@ impl PrDetail {
                     this.pane.update(cx, |pane, cx| pane.open_file(path, cx));
                     this.pane.read(cx).focus_handle(cx).focus(window);
                 }
+                FileTreeEvent::FocusDiff => this.pane.read(cx).focus_handle(cx).focus(window),
             }),
             cx.subscribe_in(&pane, window, |this, _, event, window, cx| {
                 this.on_pane_event(event, window, cx)
@@ -1110,6 +1111,7 @@ impl PrDetail {
                 self.tree.update(cx, |tree, cx| tree.reveal(path, cx))
             }
             DiffPaneEvent::SinceLastReviewToggled(on) => self.set_since_last_review(*on, cx),
+            DiffPaneEvent::FocusTree => self.tree.read(cx).focus_handle(cx).focus(window),
             DiffPaneEvent::LineSelected {
                 path,
                 side,
