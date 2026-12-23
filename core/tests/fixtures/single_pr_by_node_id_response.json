@@ -1,0 +1,83 @@
+{
+  "data": {
+    "node": {
+      "id": "PR_kwDOAbc123",
+      "number": 4821,
+      "title": "Add retry to the payments poller",
+      "url": "https://github.com/acme/payments/pull/4821",
+      "state": "OPEN",
+      "body": "Retries transient failures.\n\n- [x] tests",
+      "isDraft": false,
+      "isInMergeQueue": true,
+      "mergeable": "MERGEABLE",
+      "reviewDecision": "CHANGES_REQUESTED",
+      "additions": 342,
+      "deletions": 57,
+      "changedFiles": 12,
+      "headRefName": "feat/poller-retry",
+      "headRefOid": "9f1c2e3d4b5a69788796a5b4c3d2e1f0a9b8c7d6",
+      "baseRefName": "main",
+      "createdAt": "2026-11-28T09:15:42Z",
+      "updatedAt": "2026-12-02T17:03:11Z",
+      "mergedAt": null,
+      "closedAt": null,
+      "author": {
+        "login": "octocat",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/583231?s=64&v=4"
+      },
+      "mergedBy": null,
+      "repository": {
+        "name": "payments",
+        "owner": { "login": "acme" }
+      },
+      "commits": {
+        "totalCount": 7,
+        "nodes": [
+          { "commit": { "statusCheckRollup": { "state": "FAILURE" } } }
+        ]
+      },
+      "assignees": {
+        "nodes": [
+          { "login": "hubot", "avatarUrl": "https://avatars.githubusercontent.com/u/480938?s=32&v=4" }
+        ]
+      },
+      "labels": {
+        "nodes": [
+          { "id": "LA_kwDOAbc1", "name": "bug", "color": "d73a4a" },
+          { "id": "LA_kwDOAbc2", "name": "size/L", "color": "ededed" }
+        ]
+      },
+      "reviewRequests": {
+        "nodes": [
+          { "requestedReviewer": { "login": "monalisa" } },
+          { "requestedReviewer": { "name": "Payments Core", "slug": "payments-core" } },
+          { "requestedReviewer": {} },
+          { "requestedReviewer": null }
+        ]
+      },
+      "reviews": {
+        "nodes": [
+          {
+            "id": "PRR_kwDOAbc9",
+            "author": {
+              "login": "monalisa",
+              "avatarUrl": "https://avatars.githubusercontent.com/u/2?s=32&v=4"
+            },
+            "state": "CHANGES_REQUESTED",
+            "body": "Please add a backoff cap.",
+            "submittedAt": "2026-12-01T11:20:00Z",
+            "commit": { "oid": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d" }
+          },
+          {
+            "id": "PRR_kwDOAbc10",
+            "author": null,
+            "state": "COMMENTED",
+            "body": "",
+            "submittedAt": "2026-12-01T12:00:00.5Z",
+            "commit": null
+          }
+        ]
+      }
+    }
+  }
+}

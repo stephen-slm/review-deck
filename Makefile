@@ -1,13 +1,31 @@
-APP := ./build/bin/review-deck.app
+CARGO ?= cargo
+NATIVE_PKG := review-deck-native
+NATIVE_APP := target/release/bundle/Review Deck.app
 
-.PHONY: build dev
+.PHONY: build run test lint bundle install
 
-## Build the production app and re-sign so native notifications work.
+## Build the native app in release mode.
 build:
-	wails build
-	@echo "Re-signing app bundle for macOS notifications..."
-	codesign --force --deep --sign - $(APP)
+	$(CARGO) build -p $(NATIVE_PKG) --release
 
-## Start the Wails dev server.
-dev:
-	wails dev
+## Run the native app from source (unbundled; notifications fall back to osascript).
+run:
+	$(CARGO) run -p $(NATIVE_PKG)
+
+## Run every workspace test.
+test:
+	$(CARGO) test --workspace
+
+## Lint with clippy (warnings are errors) and check formatting.
+lint:
+	$(CARGO) clippy --workspace --all-targets -- -D warnings
+	$(CARGO) fmt --all --check
+
+## Assemble and ad-hoc sign target/release/bundle/Review Deck.app.
+bundle:
+	CARGO="$(CARGO)" ./scripts/bundle-macos.sh
+
+## Copy the bundle to /Applications, replacing any previous copy.
+install: bundle
+	rm -rf "/Applications/Review Deck.app"
+	ditto "$(NATIVE_APP)" "/Applications/Review Deck.app"
