@@ -14,6 +14,7 @@ mod mutations;
 mod parity_tests;
 mod queries;
 mod rest;
+pub mod stack;
 mod viewer;
 
 use std::sync::Arc;

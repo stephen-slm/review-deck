@@ -41,7 +41,7 @@ impl PrDetail {
     /// The dragged width, else the width that fits the file names, within Peeker's range.
     pub(super) fn tree_width(&self, window: &Window, cx: &Context<Self>) -> f32 {
         self.tree_width
-            .unwrap_or_else(|| self.tree.read(cx).fit_width(window))
+            .unwrap_or_else(|| self.active_file_tree().read(cx).fit_width(window))
             .clamp(TREE_MIN_WIDTH, TREE_MAX_WIDTH)
     }
 
@@ -78,7 +78,8 @@ impl PrDetail {
         let Some(pr) = self.pr.clone() else {
             return root.child(self.render_missing(p, cx));
         };
-        let focused = self.centre == CentreTab::Files && self.pane.read(cx).focus_mode();
+        let pane = self.active_diff_pane();
+        let focused = self.centre == CentreTab::Files && pane.read(cx).focus_mode();
         let centre = div()
             .flex_1()
             .min_w_0()
@@ -112,7 +113,7 @@ impl PrDetail {
                                 .flex_shrink_0()
                                 .border_r_1()
                                 .border_color(p.border_subtle)
-                                .child(self.tree.clone())
+                                .child(self.active_file_tree().clone())
                                 .child(
                                     div()
                                         .id("files-tree-resize")
@@ -143,8 +144,11 @@ impl PrDetail {
                             .h_full()
                             .flex()
                             .flex_col()
-                            .children(self.render_pending_review_bar(p, cx))
-                            .child(div().flex_1().min_h_0().child(self.pane.clone())),
+                            .children(self.render_resume_diff_bar(p, cx))
+                            .when(self.resume_diff_pane().is_none(), |diff| {
+                                diff.children(self.render_pending_review_bar(p, cx))
+                            })
+                            .child(div().flex_1().min_h_0().child(pane.clone())),
                     )
                     .into_any_element(),
                 CentreTab::Conversation => self.render_conversation(p, window, cx),

@@ -18,9 +18,11 @@ mod layout;
 pub mod pending_review;
 pub mod presentation;
 pub mod rail;
+mod resume;
 #[cfg(test)]
 mod review_tests;
 pub mod search;
+pub mod stack;
 pub mod threads;
 pub mod view;
 pub mod viewed;

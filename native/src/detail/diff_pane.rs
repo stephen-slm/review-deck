@@ -28,7 +28,7 @@ use super::diff_model::{
 };
 use super::presentation::{ContentPresentation, FilePresentation, PreparedLine};
 use super::search::LiteralSearch;
-use super::viewed::ViewedStore;
+use super::viewed::{MemoryViewedStore, ViewedStore};
 use crate::theme::{ActiveTheme, CODE_FONT, CODE_TEXT_SIZE, ColorTheme, Palette, UI_TEXT_SIZE};
 use crate::ui;
 
@@ -130,6 +130,8 @@ impl ContextRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DiffPaneEvent {
+    /// The file set has been parsed and can be selected or scrolled to.
+    FilesInstalled,
     /// The immutable head content is needed to show hidden lines.
     ExpandContext(ContextRequest),
     /// Lines chosen by click or drag, for a review comment.
@@ -276,6 +278,7 @@ pub struct DiffPane {
     /// Viewed paths as of the last install; `None` before the first.
     seen_viewed: Option<HashSet<String>>,
     viewed_store: Arc<dyn ViewedStore>,
+    read_only: bool,
     viewed: HashSet<String>,
     selected: Option<usize>,
     split: bool,
@@ -399,11 +402,21 @@ impl DiffPane {
                     this.search(cx);
                     if let Some(&row) = this.matches.first() {
                         this.reveal_row(row);
+                        this.select_file_at_row(row, cx);
                     }
                 }
             }),
         ];
         let viewed = viewed_store.viewed();
+        let list = ListState::new(0, ListAlignment::Top, px(400.));
+        let pane = cx.entity().downgrade();
+        list.set_scroll_handler(move |_, _, cx| {
+            let pane = pane.clone();
+            // Read the list offset after GPUI releases its mutable list borrow.
+            cx.defer(move |cx| {
+                pane.update(cx, |pane, cx| pane.select_scroll_file(cx)).ok();
+            });
+        });
         Self {
             focus: cx.focus_handle(),
             files: Vec::new(),
@@ -411,6 +424,7 @@ impl DiffPane {
             auto_expanded: false,
             seen_viewed: None,
             viewed_store,
+            read_only: false,
             viewed,
             selected: None,
             split: false,
@@ -420,7 +434,7 @@ impl DiffPane {
             focus_mode: false,
             rows: Vec::new(),
             sections: Vec::new(),
-            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            list,
             horizontal: ScrollHandle::new(),
             content_width: 0.,
             scroll_end_height: px(0.),
@@ -450,6 +464,16 @@ impl DiffPane {
     }
 
     // ---- Data ---------------------------------------------------------------------------
+
+    pub(super) fn new_read_only(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut pane = Self::new(Arc::new(MemoryViewedStore::default()), window, cx);
+        pane.read_only = true;
+        pane
+    }
+
+    pub(super) fn has_installed(&self, files: &Arc<Vec<PrFile>>) -> bool {
+        !self.loading && !self.preparing && Arc::ptr_eq(&self.source_files, files)
+    }
 
     /// Replaces the files, reusing parsed and highlighted data for unchanged patches.
     pub(super) fn set_files(
@@ -583,6 +607,7 @@ impl DiffPane {
         self.list.reset(0);
         self.rows.clear();
         self.rebuild(cx);
+        cx.emit(DiffPaneEvent::FilesInstalled);
     }
 
     /// Re-reads the viewed marks, which change when the store learns the PR's head. Files
@@ -848,7 +873,6 @@ impl DiffPane {
         }
     }
 
-    /// Selects, expands and scrolls `path` to the top, as the React file list's click.
     /// Selects `path` and scrolls its header to the top, leaving it folded or open as it was,
     /// as the React file list's click.
     pub fn scroll_to_file(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -992,7 +1016,28 @@ impl DiffPane {
 
     fn scroll_lines(&mut self, distance: Pixels, cx: &mut Context<Self>) {
         self.list.scroll_by(distance);
+        self.select_scroll_file(cx);
         cx.notify();
+    }
+
+    fn select_scroll_file(&mut self, cx: &mut Context<Self>) {
+        if self.loading || self.preparing {
+            return;
+        }
+        self.select_file_at_row(self.list.logical_scroll_top().item_ix, cx);
+    }
+
+    fn select_file_at_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        let section = self.sections.partition_point(|section| section.end < row);
+        if let Some(file) = self
+            .sections
+            .get(section)
+            .or(self.sections.last())
+            .map(|s| s.file)
+            && self.selected != Some(file)
+        {
+            self.select_index(file, cx);
+        }
     }
 
     fn half_page(&self) -> Pixels {
@@ -1063,6 +1108,9 @@ impl DiffPane {
 
     /// Marking a file viewed folds it; clearing the mark opens it again.
     pub fn toggle_viewed(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let viewed = !self.viewed.contains(path);
         if viewed {
             self.viewed.insert(path.to_owned());
@@ -1148,6 +1196,10 @@ impl DiffPane {
     // ---- Line selection -----------------------------------------------------------------
 
     fn begin_selection(&mut self, pivot: Pivot, extend: bool, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
+        self.select_index(pivot.file, cx);
         let anchor = match (extend, &self.selection) {
             (true, Some(selection))
                 if selection.path == self.files[pivot.file].diff.path
@@ -1271,7 +1323,9 @@ impl DiffPane {
         } else {
             (self.match_index + 1) % self.matches.len()
         };
-        self.reveal_row(self.matches[self.match_index]);
+        let row = self.matches[self.match_index];
+        self.reveal_row(row);
+        self.select_file_at_row(row, cx);
         cx.notify();
     }
 
@@ -1696,14 +1750,16 @@ impl DiffPane {
                     }),
             )
             .child(header_stats(diff.stats, p))
-            .child(
-                div()
-                    .w(px(1.))
-                    .h(px(18.))
-                    .mx(px(2.))
-                    .flex_shrink_0()
-                    .bg(p.border_subtle),
-            )
+            .when(!self.read_only, |header| {
+                header.child(
+                    div()
+                        .w(px(1.))
+                        .h(px(18.))
+                        .mx(px(2.))
+                        .flex_shrink_0()
+                        .bg(p.border_subtle),
+                )
+            })
             .when_some(editor, |row, url| {
                 let title = format!("Open {} in GoLand", diff.path);
                 row.child(
@@ -1715,29 +1771,31 @@ impl DiffPane {
                         .on_click(move |_, _, cx| cx.open_url(&url)),
                 )
             })
-            .child(
-                Button::new(("viewed", file))
-                    .debug_selector(move || format!("{prefix}viewed-{file}"))
-                    .ghost()
-                    .small()
-                    .icon(if viewed {
-                        IconName::CircleCheck
-                    } else {
-                        IconName::Check
-                    })
-                    .label("Viewed")
-                    .text_color(if viewed { p.added_mark } else { p.muted })
-                    .selected(viewed)
-                    .tooltip(if viewed {
-                        "Mark as not viewed"
-                    } else {
-                        "Mark as viewed and collapse"
-                    })
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.toggle_viewed(&viewed_path, cx)
-                    })),
-            )
+            .when(!self.read_only, |header| {
+                header.child(
+                    Button::new(("viewed", file))
+                        .debug_selector(move || format!("{prefix}viewed-{file}"))
+                        .ghost()
+                        .small()
+                        .icon(if viewed {
+                            IconName::CircleCheck
+                        } else {
+                            IconName::Check
+                        })
+                        .label("Viewed")
+                        .text_color(if viewed { p.added_mark } else { p.muted })
+                        .selected(viewed)
+                        .tooltip(if viewed {
+                            "Mark as not viewed"
+                        } else {
+                            "Mark as viewed and collapse"
+                        })
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle_viewed(&viewed_path, cx)
+                        })),
+                )
+            })
             .into_any_element()
     }
 
@@ -2212,22 +2270,24 @@ impl DiffPane {
             };
             let label = if side == Side::Old { "old" } else { "new" };
             let number = line.number;
-            cell = cell
-                .debug_selector(move || format!("code-{file}-{label}-{number}"))
-                .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                        this.focus.focus(window);
-                        this.begin_selection(at, event.modifiers.shift, cx);
-                        cx.stop_propagation();
-                    }),
-                )
-                .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                    if event.pressed_button == Some(MouseButton::Left) {
-                        this.extend_selection(at, cx);
-                    }
-                }));
+            cell = cell.debug_selector(move || format!("code-{file}-{label}-{number}"));
+            if !self.read_only {
+                cell = cell
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            this.focus.focus(window);
+                            this.begin_selection(at, event.modifiers.shift, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                        if event.pressed_button == Some(MouseButton::Left) {
+                            this.extend_selection(at, cx);
+                        }
+                    }));
+            }
         }
         cell.into_any_element()
     }
@@ -2489,7 +2549,7 @@ impl DiffPane {
             .into_any_element()
     }
 
-    fn render_body(&mut self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_body(&mut self, p: Palette, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if self.loading || self.preparing {
             return ui::loading_rows(6, p.raised).into_any_element();
         }
@@ -2518,12 +2578,23 @@ impl DiffPane {
                 .text_center()
                 .italic()
                 .text_color(p.muted)
-                .child("No changed files found for this pull request.")
+                .child(if self.read_only {
+                    "No files changed since your review checkpoint."
+                } else {
+                    "No changed files found for this pull request."
+                })
                 .into_any_element();
         }
         let viewport_height = self.list.viewport_bounds().size.height;
+        // On the first layout, provide enough trailing room for a jump to the
+        // last file. Prepaint invalidates this estimate once it knows the real height.
+        let spacer_viewport = if viewport_height > px(0.) {
+            viewport_height
+        } else {
+            window.viewport_size().height
+        };
         self.scroll_end_height =
-            (viewport_height - px(FILE_HEADER_HEIGHT + 2. * CARD_INSET)).max(px(CARD_INSET));
+            (spacer_viewport - px(FILE_HEADER_HEIGHT + 2. * CARD_INSET)).max(px(CARD_INSET));
         let list_state = self.list.clone();
         let end_row = self.rows.len() - 1;
         let pane = cx.entity().downgrade();
@@ -2606,11 +2677,11 @@ impl DiffPane {
 }
 
 impl Render for DiffPane {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current(cx);
         let toolbar = self.render_toolbar(p, cx);
         let search = self.show_search.then(|| self.render_search(p, cx));
-        let body = self.render_body(p, cx);
+        let body = self.render_body(p, window, cx);
         div()
             .debug_selector(|| "diff-pane".into())
             .key_context(KEY_CONTEXT)
