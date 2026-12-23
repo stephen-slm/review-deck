@@ -2,7 +2,17 @@
 
 <img src="native/bundle/AppIcon.svg" width="96" height="96" alt="Review Deck icon">
 
-Review Deck is a native macOS app for tracking and reviewing GitHub pull requests.
+Review Deck is a native macOS app for tracking and reviewing GitHub pull requests. Resume a review at the last file you opened, or review a stack of dependent PRs in order.
+
+## Screenshots
+
+**My Pull Requests**
+
+![Review Deck showing open pull requests across four repositories](screenshots/home.png)
+
+**Pull request detail**
+
+![An open pull request with the file tree, inline diff, reviewers, and checks](screenshots/pull-request.png)
 
 ## Run locally
 

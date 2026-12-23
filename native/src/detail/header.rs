@@ -370,6 +370,8 @@ impl PrDetail {
 
         let on_head = self.current_branch.as_deref() == Some(pr.head_ref.as_str());
         let gh = self.tools.is_some_and(|t| t.gh);
+        let stack_available = pr.state == "OPEN";
+        let stack_open = stack_available && self.stack.read(cx).is_open();
         let actions = div()
             .flex()
             .flex_wrap()
@@ -397,6 +399,23 @@ impl PrDetail {
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.copy_pr(cx))),
             )
+            .children(self.render_resume_review(p, cx))
+            .when(stack_available, |el| {
+                el.child(
+                    header_button(
+                        "detail-review-stack",
+                        AppIcon::GitBranch.path(),
+                        "Review stack",
+                        None,
+                        ActionControl::Enabled,
+                        p,
+                    )
+                    .when(stack_open, |el| el.bg(p.raised).text_color(p.text))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.stack.update(cx, |stack, cx| stack.toggle(cx));
+                    })),
+                )
+            })
             // Workspace actions need the repo tracked with a local path.
             .when(self.local_path.is_some(), |el| {
                 let label = if on_head {
@@ -470,5 +489,6 @@ impl PrDetail {
             .child(byline)
             .child(badges_row)
             .child(actions)
+            .when(stack_open, |el| el.child(self.stack.clone()))
     }
 }

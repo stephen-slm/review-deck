@@ -16,6 +16,7 @@ use gpui::{
 };
 use review_deck_core::services::Core;
 use review_deck_native::app::{Root, Screen};
+use review_deck_native::detail::PrDetail;
 use review_deck_native::detail::diff_pane::ToggleFocusMode;
 use review_deck_native::detail::view::{Approve, CentreTab};
 use review_deck_native::palette::{PaletteItem, TogglePalette};
@@ -60,6 +61,12 @@ async fn capture_fixtures(output: &Path, cx: &mut AsyncApp) -> Result<()> {
     failed_sign_in(dbs.path(), output, cx)
         .await
         .context("failed sign-in fixture")?;
+    review_progress(dbs.path(), output, cx)
+        .await
+        .context("resume and stack review fixture")?;
+    showcase(dbs.path(), output, cx)
+        .await
+        .context("README showcase fixture")?;
     Ok(())
 }
 
@@ -73,10 +80,7 @@ async fn large_diff(dbs: &Path, output: &Path, cx: &mut AsyncApp) -> Result<()> 
         }),
         cx,
     )?;
-    let detail = fixture.update(cx, |_, cx| match fixture.root.read(cx).screen() {
-        Some(Screen::Detail(detail, _)) => Ok(detail.clone()),
-        _ => anyhow::bail!("detail did not open"),
-    })??;
+    let detail = fixture.detail(cx)?;
     wait_for(
         cx,
         &detail,
@@ -221,6 +225,143 @@ async fn failed_sign_in(dbs: &Path, output: &Path, cx: &mut AsyncApp) -> Result<
     fixture.close(cx)
 }
 
+async fn review_progress(dbs: &Path, output: &Path, cx: &mut AsyncApp) -> Result<()> {
+    let (core, fake) = fixtures::review_progress(&dbs.join("review-progress.db"))?;
+    let route = Route::Detail {
+        node_id: fixtures::REVIEW_ID.into(),
+    };
+    let fixture = FixtureWindow::open(core.clone(), Some(route.clone()), cx)?;
+    let detail = fixture.detail(cx)?;
+    wait_for(
+        cx,
+        &detail,
+        "the first visit's reviewed revision",
+        |detail, _| {
+            !detail.is_refreshing()
+                && detail
+                    .pull_request()
+                    .is_some_and(|pr| pr.head_ref_oid == fixtures::REVIEW_BEFORE)
+        },
+    )
+    .await?;
+    let pane = fixture.update(cx, |_, cx| detail.read(cx).diff_pane().clone())?;
+    wait_for(cx, &pane, "prepared checkpoint files", |pane, _| {
+        pane.selected_path() == Some(fixtures::FIRST_FILE)
+    })
+    .await?;
+    fixture.update(cx, |window, cx| {
+        detail.update(cx, |detail, cx| {
+            detail.select_tab(CentreTab::Files, window, cx)
+        });
+        pane.update(cx, |pane, cx| pane.open_file(fixtures::REVIEW_FILE, cx));
+    })?;
+    fixture.close(cx)?;
+    drop(detail);
+
+    fixtures::push_review_commit(&fake);
+    let fixture = FixtureWindow::open(core, Some(route), cx)?;
+    let detail = fixture.detail(cx)?;
+    wait_for(
+        cx,
+        &detail,
+        "the next visit's newer revision",
+        |detail, _| {
+            !detail.is_refreshing()
+                && detail
+                    .pull_request()
+                    .is_some_and(|pr| pr.head_ref_oid == fixtures::REVIEW_AFTER)
+        },
+    )
+    .await?;
+
+    let stack = fixture.update(cx, |_, cx| detail.read(cx).review_stack().clone())?;
+    fixture.update(cx, |_, cx| stack.update(cx, |stack, cx| stack.open(cx)))?;
+    wait_for(cx, &stack, "discovered review stack", |stack, _| {
+        stack.is_ready()
+    })
+    .await?;
+    fixture.save(output, "review-stack.png", cx)?;
+
+    fixture.update(cx, |window, cx| {
+        stack.update(cx, |stack, cx| stack.toggle(cx));
+        detail.update(cx, |detail, cx| detail.resume_review(window, cx));
+    })?;
+    wait_for(cx, &detail, "resume comparison pane", |detail, _| {
+        detail.resume_diff_pane().is_some()
+    })
+    .await?;
+    let comparison = fixture.update(cx, |_, cx| {
+        detail
+            .read(cx)
+            .resume_diff_pane()
+            .cloned()
+            .context("resume comparison closed")
+    })??;
+    wait_for(
+        cx,
+        &comparison,
+        "the resumed file in the comparison",
+        |pane, _| {
+            pane.selected_path() == Some(fixtures::REVIEW_FILE)
+                && pane.is_expanded(fixtures::REVIEW_FILE)
+        },
+    )
+    .await?;
+    fixture.save(output, "resume-review.png", cx)?;
+    fixture.close(cx)
+}
+
+async fn showcase(dbs: &Path, output: &Path, cx: &mut AsyncApp) -> Result<()> {
+    let core = fixtures::showcase(&dbs.join("showcase.db"))?;
+    let fixture = FixtureWindow::open(core, None, cx)?;
+    wait_for(
+        cx,
+        &fixture.state,
+        "multi-repository PR queue",
+        |state, _| {
+            !state.prs.list(ListKey::MyPrs).loading
+                && state.prs.items(ListKey::MyPrs).len() == fixtures::SHOWCASE_PRS
+        },
+    )
+    .await?;
+    fixture.save(output, "home.png", cx)?;
+
+    fixture.update(cx, |_, cx| {
+        fixture.state.update(cx, |state, cx| {
+            state.navigate(
+                Route::Detail {
+                    node_id: fixtures::LARGE_ID.into(),
+                },
+                cx,
+            )
+        })
+    })?;
+    let detail = fixture.detail(cx)?;
+    wait_for(cx, &detail, "showcase PR and its checks", |detail, _| {
+        !detail.is_refreshing()
+            && detail.pull_request().is_some()
+            && detail.shown_paths().len() == fixtures::FILE_COUNT
+            && detail.check_runs().is_some_and(|checks| checks.len() == 3)
+            && detail
+                .pr_commits()
+                .is_some_and(|commits| commits.len() == 1)
+    })
+    .await?;
+    let pane = fixture.update(cx, |_, cx| detail.read(cx).diff_pane().clone())?;
+    wait_for(cx, &pane, "showcase diff", |pane, _| {
+        pane.selected_path() == Some(fixtures::FIRST_FILE)
+    })
+    .await?;
+    fixture.update(cx, |window, cx| {
+        detail.update(cx, |detail, cx| {
+            detail.select_tab(CentreTab::Files, window, cx)
+        });
+        pane.update(cx, |pane, cx| pane.open_file(fixtures::FIRST_FILE, cx));
+    })?;
+    fixture.save(output, "pull-request.png", cx)?;
+    fixture.close(cx)
+}
+
 struct FixtureWindow {
     window: WindowHandle<gpui_component::Root>,
     root: Entity<Root>,
@@ -270,6 +411,13 @@ impl FixtureWindow {
         let native = fixture.update(cx, |window, _| capture::View::from_window(window))??;
         native.initialize_backing();
         Ok(fixture)
+    }
+
+    fn detail(&self, cx: &mut AsyncApp) -> Result<Entity<PrDetail>> {
+        self.update(cx, |_, cx| match self.root.read(cx).screen() {
+            Some(Screen::Detail(detail, _)) => Ok(detail.clone()),
+            _ => anyhow::bail!("detail did not open"),
+        })?
     }
 
     fn update<T>(

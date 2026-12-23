@@ -70,6 +70,8 @@ pub struct AppState {
     /// Staged review comments per PR (`draftReviewStore`): they outlive the detail page for
     /// the session, as the web store did.
     pub drafts: crate::detail::pending_review::DraftReviews,
+    /// An open review stack carried along when navigating to another PR in the stack.
+    pub(crate) review_stack: Option<Arc<review_deck_core::github::stack::PullRequestStack>>,
     /// AI reviews still running, which outlive the page that started them.
     pub(crate) ai_reviews: crate::ai_reviews::AiReviews,
     generations: HashMap<SharedString, u64>,
@@ -105,6 +107,7 @@ impl AppState {
             prs: crate::prs::PrStore::default(),
             ai_reviews_revision: 0,
             drafts: Default::default(),
+            review_stack: None,
             ai_reviews: Default::default(),
             generations: HashMap::new(),
             tasks: HashMap::new(),
@@ -312,6 +315,11 @@ impl AppState {
 
     pub fn set_viewer(&mut self, viewer: Option<Viewer>, cx: &mut Context<Self>) {
         let signed_in = viewer.is_some();
+        if self.viewer.as_ref().map(|viewer| &viewer.login)
+            != viewer.as_ref().map(|viewer| &viewer.login)
+        {
+            self.review_stack = None;
+        }
         self.viewer = viewer;
         if signed_in && *self.route() == Route::Onboarding {
             self.navigator.replace(Route::MyPrs);

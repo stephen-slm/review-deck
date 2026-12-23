@@ -959,6 +959,204 @@ fn since_last_review_shows_the_comparison(cx: &mut TestAppContext) {
     assert_eq!(paths(cx), ["src/a.rs"]);
 }
 
+fn resume_checkpoint(harness: &Harness) -> Option<Value> {
+    harness
+        .core
+        .settings()
+        .get_setting(&super::resume::setting_key("octocat", NODE))
+        .unwrap()
+        .map(|row| serde_json::from_str(&row).unwrap())
+}
+
+fn resume_full_files(harness: &Harness) {
+    harness.fake.on_get(
+        "/pulls/7/files",
+        json_response(
+            r#"[
+                {"filename":"src/a.rs","status":"modified","patch":"@@ -12 +12 @@\n-a\n+b"},
+                {"filename":"src/b.rs","status":"modified","patch":"@@ -24 +24 @@\n-x\n+y"}
+            ]"#,
+        ),
+    );
+}
+
+#[gpui::test]
+fn resume_restores_the_last_file_only_after_a_files_visit(cx: &mut TestAppContext) {
+    let harness = harness();
+    resume_full_files(&harness);
+    let (root, _, cx) = open_detail(&harness, cx);
+    assert!(resume_checkpoint(&harness).is_none());
+    assert!(cx.debug_bounds("resume-review").is_none());
+
+    click(cx, "centre-files");
+    assert_eq!(resume_checkpoint(&harness).unwrap()["path"], "src/a.rs");
+    click(cx, "tree-file-1");
+    assert_eq!(resume_checkpoint(&harness).unwrap()["path"], "src/b.rs");
+
+    cx.simulate_keystrokes("escape");
+    let view = navigate_detail(&root, cx);
+    cx.run_until_parked();
+    click(cx, "resume-review");
+    cx.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.centre(), super::view::CentreTab::Files);
+        assert_eq!(view.diff_pane().read(cx).selected_path(), Some("src/b.rs"));
+        assert_eq!(view.file_tree().read(cx).selected(), Some("src/b.rs"));
+    });
+    assert!(
+        !harness
+            .fake
+            .get_calls()
+            .iter()
+            .any(|(url, _)| url.contains("/compare/"))
+    );
+}
+
+#[gpui::test]
+fn resume_compares_immutable_heads_without_replacing_review_state(cx: &mut TestAppContext) {
+    let harness = harness();
+    resume_full_files(&harness);
+    let (root, _, cx) = open_detail(&harness, cx);
+    click(cx, "centre-files");
+    click(cx, "tree-file-1");
+    cx.simulate_keystrokes("escape");
+
+    set_pr(&harness.fake, "Fresh title", "head2");
+    harness.fake.on_get(
+        "/compare/head1...head2",
+        json_response(
+            r#"{"status":"ahead","files":[
+                {"filename":"src/deleted.rs","status":"removed","patch":"@@ -71 +0,0 @@\n-a"},
+                {"filename":"src/new.rs","previous_filename":"src/b.rs","status":"renamed","patch":"@@ -80 +80 @@\n-old\n+new"}
+            ]}"#,
+        ),
+    );
+    let view = navigate_detail(&root, cx);
+    cx.run_until_parked();
+    click(cx, "centre-files");
+    // Normal Files can advance the stored checkpoint without changing the prior visit's base.
+    assert_eq!(resume_checkpoint(&harness).unwrap()["head"], "head2");
+    click(cx, "tree-file-1");
+    click(cx, "code-1-new-24");
+    cx.simulate_input("Keep this draft");
+    cx.simulate_keystrokes("shift-enter");
+    let full = cx.update(|_, cx| view.read(cx).diff_pane().clone());
+    cx.update(|_, cx| {
+        full.update(cx, |pane, cx| {
+            pane.toggle_viewed("src/a.rs", cx);
+            pane.toggle_file("src/b.rs", cx);
+        })
+    });
+    assert_eq!(cx.update(|_, cx| view.read(cx).drafts(cx).len()), 1);
+
+    click(cx, "resume-review");
+    assert!(cx.debug_bounds("resume-comparison-status").is_some());
+    let comparison = cx.update(|_, cx| view.read(cx).resume_diff_pane().unwrap().clone());
+    cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).shown_paths(),
+            ["src/deleted.rs", "src/new.rs"]
+        );
+        assert_eq!(comparison.read(cx).selected_path(), Some("src/new.rs"));
+    });
+    assert_eq!(resume_checkpoint(&harness).unwrap()["path"], "src/new.rs");
+    assert!(
+        harness
+            .fake
+            .get_calls()
+            .iter()
+            .any(|(url, _)| url.contains("/compare/head1...head2"))
+    );
+
+    click(cx, "code-1-new-80");
+    cx.update(|_, cx| comparison.update(cx, |pane, cx| pane.toggle_viewed("src/new.rs", cx)));
+    cx.update(|_, cx| {
+        assert!(view.read(cx).composer().is_none());
+        assert!(comparison.read(cx).selection().is_none());
+        assert!(!comparison.read(cx).is_viewed("src/new.rs"));
+    });
+
+    click(cx, "resume-full-pr");
+    cx.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(view.resume_diff_pane().is_none());
+        assert_eq!(view.shown_paths(), ["src/a.rs", "src/b.rs"]);
+        assert_eq!(view.drafts(cx).len(), 1);
+        assert!(full.read(cx).is_viewed("src/a.rs"));
+        assert!(!full.read(cx).is_expanded("src/b.rs"));
+    });
+}
+
+#[gpui::test]
+fn resume_falls_back_when_checkpoint_history_and_last_file_are_unavailable(
+    cx: &mut TestAppContext,
+) {
+    let harness = harness();
+    resume_full_files(&harness);
+    let (root, _, cx) = open_detail(&harness, cx);
+    click(cx, "centre-files");
+    click(cx, "tree-file-1");
+    cx.simulate_keystrokes("escape");
+
+    set_pr(&harness.fake, "Fresh title", "head2");
+    harness.fake.on_get(
+        "/compare/head1...head2",
+        review_deck_core::github::fake::response(404, r#"{"message":"Not Found"}"#),
+    );
+    harness.fake.on_get(
+        "/pulls/7/files",
+        json_response(r#"[{"filename":"src/a.rs","status":"modified"}]"#),
+    );
+    let view = navigate_detail(&root, cx);
+    cx.run_until_parked();
+    click(cx, "resume-review");
+    assert!(cx.debug_bounds("resume-comparison-status").is_some());
+    assert!(cx.debug_bounds("resume-file-missing").is_some());
+    cx.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(view.resume_diff_pane().is_none());
+        assert_eq!(view.shown_paths(), ["src/a.rs"]);
+        assert_eq!(view.diff_pane().read(cx).selected_path(), Some("src/a.rs"));
+    });
+}
+
+#[gpui::test]
+fn resume_does_not_publish_a_comparison_after_leaving_files(cx: &mut TestAppContext) {
+    let harness = harness();
+    let (root, _, cx) = open_detail(&harness, cx);
+    click(cx, "centre-files");
+    cx.simulate_keystrokes("escape");
+
+    set_pr(&harness.fake, "Fresh title", "head2");
+    harness.fake.on_get(
+        "/compare/head1...head2",
+        json_response(r#"{"status":"ahead","files":[{"filename":"stale.rs"}]}"#),
+    );
+    let view = navigate_detail(&root, cx);
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.resume_review(window, cx);
+            view.focus_section(Section::Conversation, window, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(resume_checkpoint(&harness).unwrap()["head"], "head1");
+    assert!(
+        harness
+            .fake
+            .get_calls()
+            .iter()
+            .any(|(url, _)| url.contains("/compare/head1...head2"))
+    );
+    click(cx, "centre-files");
+    cx.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(view.resume_diff_pane().is_none());
+        assert_eq!(view.shown_paths(), ["src/a.rs"]);
+    });
+}
+
 #[gpui::test]
 fn a_stale_list_copy_keeps_the_marks_of_the_fetched_head(cx: &mut TestAppContext) {
     let harness = harness();

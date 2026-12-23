@@ -53,7 +53,8 @@ impl From<RestPrFile> for PrFile {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct CompareResponse {
-    files: Vec<RestPrFile>,
+    status: String,
+    files: Option<Vec<RestPrFile>>,
 }
 
 impl Client {
@@ -120,17 +121,9 @@ impl Client {
         let mut all = Vec::new();
         let mut page = 1;
         loop {
-            let url = format!(
-                "{API_URL}/repos/{owner}/{repo}/compare/{base}...{head}?per_page=100&page={page}"
-            );
-            let response = self
-                .rest_get(&url, ACCEPT_JSON)
-                .wrap_err("compare commits")?;
-            if response.status != 200 {
-                return Err(GithubError::from_api_status(&response).into());
-            }
-            let result: CompareResponse = decode_json(&response.body).wrap_err("decode compare")?;
-            let files = result.files;
+            let Some(files) = self.compare_page(owner, repo, base, head, page)?.files else {
+                break;
+            };
             let count = files.len();
             all.extend(files.into_iter().map(PrFile::from));
             if count < PER_PAGE {
@@ -142,6 +135,53 @@ impl Client {
             }
         }
         Ok(all)
+    }
+
+    /// A checkpoint is useful only if it is an ancestor of the current head.
+    pub fn compare_checkpoint(
+        &self,
+        owner: &str,
+        repo: &str,
+        checkpoint: &str,
+        head: &str,
+    ) -> Result<Vec<PrFile>> {
+        let result = self.compare_page(owner, repo, checkpoint, head, 1)?;
+        let reason = match result.status.as_str() {
+            "ahead" | "identical" => match result.files {
+                Some(files) if files.len() < 300 => {
+                    return Ok(files.into_iter().map(PrFile::from).collect());
+                }
+                Some(_) => {
+                    "GitHub limits checkpoint comparisons to 300 files, so this comparison may be incomplete."
+                }
+                None => "GitHub did not provide the files changed since your checkpoint.",
+            },
+            "behind" => "The current head is behind your checkpoint.",
+            "diverged" => "The current head and your checkpoint have diverged.",
+            _ => "GitHub could not establish how the current head relates to your checkpoint.",
+        };
+        Err(crate::Error::Other(reason.into()))
+    }
+
+    fn compare_page(
+        &self,
+        owner: &str,
+        repo: &str,
+        base: &str,
+        head: &str,
+        page: usize,
+    ) -> Result<CompareResponse> {
+        // GitHub puts all reported changed files on page one; `per_page` paginates commits.
+        let url = format!(
+            "{API_URL}/repos/{owner}/{repo}/compare/{base}...{head}?per_page=100&page={page}"
+        );
+        let response = self
+            .rest_get(&url, ACCEPT_JSON)
+            .wrap_err("compare commits")?;
+        if response.status != 200 {
+            return Err(GithubError::from_api_status(&response).into());
+        }
+        decode_json(&response.body).wrap_err("decode compare")
     }
 }
 
@@ -290,6 +330,47 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn compare_commits_checkpoint_rejects_rewrites_and_unknown_history() {
+        let fake = FakeTransport::new();
+        let client = client(&fake);
+        for (status, detail) in [
+            ("behind", "behind your checkpoint"),
+            ("diverged", "have diverged"),
+            ("unknown", "could not establish"),
+        ] {
+            fake.on_get(
+                "/compare/",
+                json_response(&format!(
+                    r#"{{"status":"{status}","files":[{{"filename":"irrelevant.rs"}}]}}"#
+                )),
+            );
+            let error = client.compare_checkpoint("o", "r", "a", "b").unwrap_err();
+            assert!(error.to_string().contains(detail), "{error}");
+        }
+
+        fake.on_get("/compare/", json_response(r#"{"status":"ahead"}"#));
+        let error = client.compare_checkpoint("o", "r", "a", "b").unwrap_err();
+        assert!(error.to_string().contains("did not provide the files"));
+    }
+
+    #[test]
+    fn compare_commits_checkpoint_never_treats_capped_results_as_complete() {
+        let fake = FakeTransport::new();
+        fake.on_get(
+            "/compare/",
+            json_response(&format!(
+                r#"{{"status":"ahead","files":{}}}"#,
+                files_page(0, 300)
+            )),
+        );
+        let error = client(&fake)
+            .compare_checkpoint("o", "r", "a", "b")
+            .unwrap_err();
+        assert!(error.to_string().contains("may be incomplete"), "{error}");
+        assert_eq!(fake.get_calls().len(), 1);
     }
 
     #[test]

@@ -27,7 +27,8 @@ use review_deck_core::services::{Core, PrSizeThresholds, ReviewTemplate};
 
 use super::assign::{LabelPicker, PickerEvent, ReviewerPicker};
 use super::diff_pane::{ContextRequest, DiffPane, DiffPaneEvent};
-use super::file_tree::{FileTree, FileTreeEvent, TreeFile};
+use super::file_tree::{FileTree, TreeFile};
+use super::resume::ResumeUi;
 use super::threads::{ConversationView, ReviewUi};
 use super::viewed::{MemoryViewedStore, PrViewedStore, ViewedStore};
 use crate::activity::ActivityIndicator;
@@ -225,12 +226,13 @@ fn share_files(previous: Option<&Arc<Vec<PrFile>>>, files: Vec<PrFile>) -> Arc<V
 
 /// The request kinds that carry generation numbers.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Load {
+pub(super) enum Load {
     Pr,
     Checks,
     Commits,
     Files,
     SinceFiles,
+    CheckpointFiles,
     Comments,
     Branch,
     Tools,
@@ -335,12 +337,13 @@ pub struct PrDetail {
     pub(super) comments: Loaded<PrComments>,
     /// Threads, the comment composer, the pending review and the conversation's UI state.
     pub(super) review: ReviewUi,
-    since_last_review: bool,
+    pub(super) since_last_review: bool,
     since_files: Option<Arc<Vec<PrFile>>>,
+    pub(super) resume: ResumeUi,
     /// Attachment UUIDs whose signed URLs were asked for (`resolve_attachments`).
     pub(super) attachments_asked: std::collections::HashSet<String>,
     /// The files last handed to the tree and diff, so unchanged refreshes skip re-highlighting.
-    shown_files: Option<Arc<Vec<PrFile>>>,
+    pub(super) shown_files: Option<Arc<Vec<PrFile>>>,
     pub(super) tools: Option<ToolAvailability>,
     /// The tracked local clone of the PR's repo (`trackedRepo.localPath`).
     pub(super) local_path: Option<String>,
@@ -362,6 +365,7 @@ pub struct PrDetail {
     pub(super) walkthrough_scroll: ScrollHandle,
     pub(super) conversation_scroll: ScrollHandle,
     pub(super) actions: ActionState,
+    pub(super) stack: Entity<super::stack::ReviewStack>,
     pub(super) overlay: Option<Overlay>,
     /// The overlay a mouse-down outside just closed, so the click that follows on its own
     /// trigger leaves it closed instead of reopening it. Cleared on mouse-up.
@@ -382,8 +386,12 @@ pub struct PrDetail {
 }
 
 impl Focusable for PrDetail {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        if self.centre == CentreTab::Files && self.section == Section::Files {
+            self.active_diff_pane().read(cx).focus_handle(cx)
+        } else {
+            self.focus.clone()
+        }
     }
 }
 
@@ -394,15 +402,29 @@ impl PrDetail {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (core, workspace, store_pr) = {
+        let (core, workspace, store_pr, centre) = {
             let app = state.read(cx);
+            let routed_from_stack = app.review_stack.as_ref().is_some_and(|stack| {
+                stack
+                    .entries
+                    .iter()
+                    .any(|entry| entry.pr.node_id == node_id)
+            });
             (
                 app.core.clone(),
                 app.workspace.clone(),
                 app.find_pr(&node_id).cloned(),
+                if routed_from_stack {
+                    CentreTab::Files
+                } else {
+                    CentreTab::Walkthrough
+                },
             )
         };
         let tree_width = core.as_deref().and_then(super::layout::saved_tree_width);
+        let resume = core.as_deref().map_or_else(ResumeUi::default, |core| {
+            ResumeUi::new(core, state.read(cx).viewer_login(), &node_id)
+        });
         let viewed = core
             .as_ref()
             .map(|core| Arc::new(PrViewedStore::new(core.clone(), &node_id)));
@@ -420,16 +442,13 @@ impl PrDetail {
         });
         let reviewer_picker = cx.new(|cx| ReviewerPicker::new(window, cx));
         let label_picker = cx.new(|cx| LabelPicker::new(window, cx));
+        let stack = cx.new(|_| super::stack::ReviewStack::new(state.clone()));
         let subscriptions = vec![
-            cx.subscribe_in(&tree, window, |this, _, event, window, cx| match event {
-                FileTreeEvent::Selected(path) => this
-                    .pane
-                    .update(cx, |pane, cx| pane.scroll_to_file(path, cx)),
-                FileTreeEvent::Opened(path) => {
-                    this.pane.update(cx, |pane, cx| pane.open_file(path, cx));
-                    this.pane.read(cx).focus_handle(cx).focus(window);
+            cx.observe(&stack, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&tree, window, |this, _, event, window, cx| {
+                if this.resume_diff_pane().is_none() {
+                    this.on_file_tree_event(event, window, cx);
                 }
-                FileTreeEvent::FocusDiff => this.pane.read(cx).focus_handle(cx).focus(window),
             }),
             cx.subscribe_in(&pane, window, |this, _, event, window, cx| {
                 this.on_pane_event(event, window, cx)
@@ -473,6 +492,7 @@ impl PrDetail {
             review: ReviewUi::new(window, cx),
             since_last_review: false,
             since_files: None,
+            resume,
             attachments_asked: Default::default(),
             shown_files: None,
             tools: None,
@@ -482,8 +502,8 @@ impl PrDetail {
             settings,
             description: None,
             review_bodies: HashMap::new(),
-            section: Section::Description,
-            centre: CentreTab::Walkthrough,
+            section: centre.section(),
+            centre,
             tree,
             tree_width,
             tree_width_save: None,
@@ -493,6 +513,7 @@ impl PrDetail {
             walkthrough_scroll: ScrollHandle::new(),
             conversation_scroll: ScrollHandle::new(),
             actions: ActionState::default(),
+            stack,
             overlay: None,
             dismissed: None,
             selected_row: None,
@@ -510,6 +531,7 @@ impl PrDetail {
         if this.core.is_none() {
             return this;
         }
+        this.resume_tab_changed(CentreTab::Walkthrough, cx);
         if let Some(pr) = store_pr {
             this.apply_pr(Arc::new(pr), false, cx);
         }
@@ -556,6 +578,10 @@ impl PrDetail {
         &self.pane
     }
 
+    pub fn review_stack(&self) -> &Entity<super::stack::ReviewStack> {
+        &self.stack
+    }
+
     pub fn file_tree(&self) -> &Entity<FileTree> {
         &self.tree
     }
@@ -588,10 +614,10 @@ impl PrDetail {
         &self.label_picker
     }
 
-    /// The paths the tree and diff show (all files, or those since the last review).
+    /// The paths in the active diff.
     pub fn shown_paths(&self) -> Vec<String> {
-        self.shown_files
-            .iter()
+        self.active_diff_files()
+            .into_iter()
             .flat_map(|files| files.iter())
             .map(|f| f.filename.clone())
             .collect()
@@ -610,7 +636,7 @@ impl PrDetail {
 
     /// Runs `work` off the main thread, then `apply`s its result unless a newer request of the
     /// same kind started meanwhile.
-    fn spawn_load<T: Send + 'static>(
+    pub(super) fn spawn_load<T: Send + 'static>(
         &mut self,
         key: Load,
         work: impl FnOnce(&Core) -> T + Send + 'static,
@@ -809,6 +835,7 @@ impl PrDetail {
                             this.not_found = Some(error.clone());
                         }
                         this.refresh_error = Some(error);
+                        this.resume_head_failed(cx);
                     }
                 }
                 for completion in completions {
@@ -879,7 +906,7 @@ impl PrDetail {
             self.since_files = None;
         }
         self.pane.update(cx, |pane, cx| {
-            pane.set_context_head(context_head, cx);
+            pane.set_context_head(context_head.clone(), cx);
             pane.set_editor_project(editor, cx);
             pane.set_since_last_review(since, cx);
         });
@@ -890,7 +917,11 @@ impl PrDetail {
         // Merged or approved elsewhere: the local "Approved" and merge results give way to
         // the fetched state.
         self.actions.merge_result = None;
+        self.stack.update(cx, |stack, cx| stack.set_pr(&pr, cx));
         self.pr = Some(pr);
+        if fetched {
+            self.resume_head_fetched(context_head, cx);
+        }
         self.resolve_attachments(cx);
         if repo_changed {
             self.find_local_clone(cx);
@@ -1173,12 +1204,15 @@ impl PrDetail {
         cx: &mut Context<Self>,
     ) {
         match event {
+            DiffPaneEvent::FilesInstalled => self.finish_resume_navigation(cx),
             DiffPaneEvent::ExpandContext(request) => self.fetch_content(request.clone(), cx),
             DiffPaneEvent::ViewedChanged { path, viewed } => self
                 .tree
                 .update(cx, |tree, cx| tree.set_file_viewed(path, *viewed, cx)),
             DiffPaneEvent::FileSelected { path } => {
-                self.tree.update(cx, |tree, cx| tree.reveal(path, cx))
+                if self.resume_diff_pane().is_none() {
+                    self.diff_file_selected(path, cx);
+                }
             }
             DiffPaneEvent::SinceLastReviewToggled(on) => self.set_since_last_review(*on, cx),
             DiffPaneEvent::FocusTree => {
@@ -1319,6 +1353,7 @@ impl PrDetail {
     // ---- Sections and overlays --------------------------------------------------------------
 
     pub fn focus_section(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
+        let previous = self.centre;
         if self.section != section {
             self.selected_row = None;
         }
@@ -1338,7 +1373,7 @@ impl PrDetail {
                 self.focus.focus(window);
             }
             Section::Checks | Section::Commits => {
-                self.pane
+                self.active_diff_pane()
                     .update(cx, |pane, cx| pane.set_focus_mode(false, cx));
                 if let Some(index) = self.rail_index(section) {
                     self.rail_scroll.scroll_to_item(index);
@@ -1351,9 +1386,13 @@ impl PrDetail {
             }
             Section::Files => {
                 self.centre = CentreTab::Files;
-                self.pane.read(cx).focus_handle(cx).focus(window);
+                self.active_diff_pane()
+                    .read(cx)
+                    .focus_handle(cx)
+                    .focus(window);
             }
         }
+        self.resume_tab_changed(previous, cx);
         cx.notify();
     }
 
@@ -1459,6 +1498,7 @@ impl PrDetail {
 
     /// Between the Walkthrough (or AI) tab and Files, keeping the focused section.
     pub fn toggle_walkthrough(&mut self, cx: &mut Context<Self>) {
+        let previous = self.centre;
         self.centre = match self.centre {
             CentreTab::Walkthrough | CentreTab::Ai => CentreTab::Files,
             _ => match self.ai.view {
@@ -1466,6 +1506,7 @@ impl PrDetail {
                 super::ai_panels::WalkthroughView::Overview => CentreTab::Walkthrough,
             },
         };
+        self.resume_tab_changed(previous, cx);
         cx.notify();
     }
 

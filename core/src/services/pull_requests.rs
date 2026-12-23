@@ -549,6 +549,18 @@ impl<'a> PullRequestService<'a> {
         self.client()?.compare_commits(owner, repo, base, head)
     }
 
+    /// Changes from a local review checkpoint to a fetched, immutable PR head.
+    pub fn get_checkpoint_files(
+        &self,
+        owner: &str,
+        repo: &str,
+        checkpoint: &str,
+        head: &str,
+    ) -> Result<Vec<PrFile>> {
+        self.client()?
+            .compare_checkpoint(owner, repo, checkpoint, head)
+    }
+
     /// Add a top-level comment; returns its ID.
     pub fn add_pr_comment(&self, pr_node_id: &str, body: &str) -> Result<String> {
         let client = self.client()?;
