@@ -13,6 +13,20 @@ use review_deck_native::state::AppState;
 use review_deck_native::views::fatal::FatalError;
 use review_deck_native::{assets, initialize_ui, runtime};
 
+#[cfg(target_os = "macos")]
+fn set_application_icon() {
+    use objc2::{AnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
+
+    // Finder uses the bundled resource; embedding it also gives standalone runs a Dock icon.
+    let data = NSData::with_bytes(include_bytes!("../bundle/AppIcon.icns"));
+    let icon = NSImage::initWithData(NSImage::alloc(), &data).expect("invalid embedded app icon");
+    let mtm = MainThreadMarker::new().expect("GPUI must start on the main thread");
+    // SAFETY: AppKit receives a non-null NSImage on the main thread.
+    unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&icon)) };
+}
+
 fn main() {
     // As main.go: fix PATH for Finder launches. It sets an environment variable, so it
     // runs before anything starts a thread.
@@ -23,6 +37,8 @@ fn main() {
     Application::new()
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
+            #[cfg(target_os = "macos")]
+            set_application_icon();
             initialize_ui(cx);
             cx.on_window_closed(|cx| {
                 if cx.windows().is_empty() {
