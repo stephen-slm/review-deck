@@ -463,6 +463,35 @@ fn merge_squashes_then_goes_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn ambiguous_merge_checks_github_once_and_accepts_a_confirmed_merge(cx: &mut TestAppContext) {
+    let harness = harness();
+    let (root, view, cx) = open_detail(&harness, cx);
+    let before = calls(&harness, "pullRequest(number: $number)").len();
+    harness
+        .fake
+        .on_graphql_response("mergePullRequest(", 504, "<html>proxy timed out</html>");
+    let mut merged = pr_node("Fresh title", "head1");
+    merged["state"] = json!("MERGED");
+    set_pr_node(&harness.fake, merged);
+
+    cx.simulate_keystrokes("m");
+    cx.run_until_parked();
+
+    assert_eq!(calls(&harness, "mergePullRequest(").len(), 1);
+    assert_eq!(
+        calls(&harness, "pullRequest(number: $number)").len(),
+        before + 1
+    );
+    cx.update(|_, cx| {
+        let actions = view.read(cx).action_state();
+        assert!(!actions.merging);
+        assert!(actions.merge_error.is_none());
+        assert_eq!(actions.merge_result.as_deref(), Some("merged"));
+        assert_eq!(root.read(cx).state().read(cx).route(), &Route::MyPrs);
+    });
+}
+
+#[gpui::test]
 fn a_refresh_asked_for_mid_refresh_runs_after_it(cx: &mut TestAppContext) {
     let harness = harness();
     let (_root, view, cx) = open_detail(&harness, cx);
@@ -750,10 +779,124 @@ fn expanding_context_fetches_head_content(cx: &mut TestAppContext) {
         .filter(|(url, _)| url.contains("/contents/"))
         .collect();
     assert_eq!(fetched.len(), 1);
-    // The branch name, as `DiffView` passed `pr.headRef`, not the head commit.
-    assert!(fetched[0].0.contains("src/a.rs") && fetched[0].0.contains("ref=feat-x"));
+    assert!(
+        fetched[0]
+            .0
+            .ends_with("/repos/acme/app/contents/src/a.rs?ref=head1")
+    );
     // With the content known, the lines after the last hunk can be shown too.
     assert!(cx.debug_bounds("expand-trailing-0").is_some());
+}
+
+const FORK_HEAD: &str = "057df26bae7bd2f6c572462684302ea58c8fbdef";
+
+fn set_fork_patch(fake: &FakeTransport) {
+    // GitHub's /files response for a fork uses the base repository in the
+    // contents link and the fork's exact commit as its ref.
+    fake.on_get(
+        "/pulls/7/files",
+        json_response(
+            &json!([{
+                "filename": "src/a.rs", "status": "modified", "additions": 1, "deletions": 0,
+                "changes": 1, "patch": "@@ -11,2 +11,3 @@\n a\n+b\n c",
+                "contents_url": format!("https://api.github.com/repos/acme/app/contents/src%2Fa.rs?ref={FORK_HEAD}"),
+            }])
+            .to_string(),
+        ),
+    );
+}
+
+#[gpui::test]
+fn expanding_fork_context_uses_githubs_base_repo_and_fork_commit(cx: &mut TestAppContext) {
+    let harness = harness();
+    set_pr(&harness.fake, "Fork PR", FORK_HEAD);
+    set_fork_patch(&harness.fake);
+    let content: String = (1..=20).map(|n| format!("fork line {n}\n")).collect();
+    let url = format!("/repos/acme/app/contents/src/a.rs?ref={FORK_HEAD}");
+    harness.fake.on_get(&url, json_response(&content));
+
+    let (_root, view, cx) = open_detail(&harness, cx);
+    super::review_tests::show_files(&view, cx);
+    click(cx, "expand-all-0-0");
+
+    assert!(cx.debug_bounds("expand-trailing-0").is_some());
+    let fetched: Vec<_> = harness
+        .fake
+        .get_calls()
+        .into_iter()
+        .filter(|(url, _)| url.contains("/contents/"))
+        .collect();
+    assert_eq!(fetched.len(), 1);
+    assert!(fetched[0].0.ends_with(&url));
+}
+
+#[gpui::test]
+fn context_is_unavailable_until_patch_and_pr_head_agree(cx: &mut TestAppContext) {
+    let harness = harness();
+    // The upstream files endpoint has moved to a newer head, while the PR response
+    // still reports the old one. The patch remains usable but expansion is unsafe.
+    set_fork_patch(&harness.fake);
+
+    let (_root, view, cx) = open_detail(&harness, cx);
+    super::review_tests::show_files(&view, cx);
+    assert!(cx.debug_bounds("code-0-new-12").is_some());
+    assert!(cx.debug_bounds("expand-all-0-0").is_none());
+
+    set_pr(&harness.fake, "Fork PR", FORK_HEAD);
+    cx.update(|_, cx| view.update(cx, |view, cx| view.refresh(cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("expand-all-0-0").is_some());
+}
+
+#[gpui::test]
+#[ignore = "manual timing for a scaled Files-tab fixture"]
+fn time_first_usable_diff_and_refreshes(cx: &mut TestAppContext) {
+    use std::time::Instant;
+
+    let harness = harness();
+    let context: String = (0..120)
+        .map(|n| format!(" let value_{n} = {n};\n"))
+        .collect();
+    let mut files: Vec<_> = (0..36)
+        .map(|n| {
+            json!({
+                "filename": format!("src/file_{n:02}.rs"),
+                "status": "modified",
+                "additions": 1,
+                "deletions": 1,
+                "changes": 2,
+                "patch": format!("@@ -11,121 +11,121 @@\n-old()\n+new()\n{context}"),
+            })
+        })
+        .collect();
+    harness
+        .fake
+        .on_get("/pulls/7/files", json_response(&json!(files).to_string()));
+
+    let (root, cx) = open(&harness, cx);
+    let first = Instant::now();
+    let view = navigate_detail(&root, cx);
+    super::review_tests::show_files(&view, cx);
+    assert!(cx.debug_bounds("code-0-new-11").is_some());
+    eprintln!("first usable diff: {:?}", first.elapsed());
+
+    let refresh = |cx: &mut VisualTestContext| {
+        let timer = Instant::now();
+        cx.update(|_, cx| view.update(cx, |view, cx| view.refresh(cx)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("code-0-new-11").is_some());
+        timer.elapsed()
+    };
+    eprintln!("unchanged refresh: {:?}", refresh(cx));
+
+    files[0]["patch"] = json!(format!(
+        "@@ -11,121 +11,121 @@\n-old()\n+updated()\n{context}"
+    ));
+    set_pr(&harness.fake, "Fresh title", "head2");
+    harness
+        .fake
+        .on_get("/pulls/7/files", json_response(&json!(files).to_string()));
+    eprintln!("one-file refresh: {:?}", refresh(cx));
 }
 
 #[gpui::test]
@@ -940,10 +1083,11 @@ fn keys_3_and_7_are_comments_and_activity(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn mark_ready_from_the_palette_swallows_errors(cx: &mut TestAppContext) {
+fn mark_ready_from_the_palette_reports_failure_inline_once(cx: &mut TestAppContext) {
     let harness = harness();
     let mut node = pr_node("Draft", "head1");
     node["isDraft"] = json!(true);
+    node["author"]["login"] = json!("octocat");
     set_pr_node(&harness.fake, node);
     harness.fake.on_graphql_response(
         "markPullRequestReadyForReview(",
@@ -951,18 +1095,18 @@ fn mark_ready_from_the_palette_swallows_errors(cx: &mut TestAppContext) {
         r#"{"errors":[{"message":"forbidden"}]}"#,
     );
     let (root, view, cx) = open_detail(&harness, cx);
-    cx.update(|_, cx| view.update(cx, |view, cx| view.mark_ready_from_palette(cx)));
+    cx.simulate_keystrokes("cmd-k");
+    cx.simulate_input("mark ready for review");
     cx.run_until_parked();
-    assert_eq!(calls(&harness, "markPullRequestReadyForReview(").len(), 1);
-    assert!(cx.update(|_, cx| view.read(cx).action_state().ready_error.is_none()));
-    assert!(toasts(&root, cx).is_empty());
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
 
-    // The button shows it under itself.
-    click(cx, "detail-ready");
+    assert_eq!(calls(&harness, "markPullRequestReadyForReview(").len(), 1);
     assert!(
         cx.update(|_, cx| view.read(cx).action_state().ready_error.clone())
             .is_some_and(|e| e.contains("forbidden"))
     );
+    assert!(cx.debug_bounds("detail-ready-error").is_some());
     assert!(toasts(&root, cx).is_empty());
 }
 
@@ -1062,5 +1206,53 @@ fn close_from_the_palette_toasts_the_outcome(cx: &mut TestAppContext) {
             .any(|(t, kind)| t.contains("forbidden") && *kind == ToastKind::Error),
         "{:?}",
         toasts(&root, cx)
+    );
+}
+
+#[gpui::test]
+fn diff_focus_keeps_the_selected_file_and_restores_the_layout(cx: &mut TestAppContext) {
+    let harness = harness();
+    let (_root, view, cx) = open_detail(&harness, cx);
+    cx.simulate_keystrokes("2");
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_tree_width(Some(240.), cx)));
+    cx.run_until_parked();
+    let pane = cx.update(|_, cx| view.read(cx).diff_pane().clone());
+    cx.update(|_, cx| pane.update(cx, |pane, cx| pane.select_file("src/a.rs", cx)));
+    cx.run_until_parked();
+
+    let initial = cx.debug_bounds("diff-pane").unwrap().size.width;
+    let tree = cx.debug_bounds("files-tree-pane").unwrap().size.width;
+    let rail = cx.debug_bounds("detail-rail").unwrap().size.width;
+    click(cx, "diff-focus-mode");
+    assert!(cx.debug_bounds("diff-pane").unwrap().size.width > initial + tree);
+    assert!(cx.update(|_, cx| pane.read(cx).selected_path() == Some("src/a.rs")));
+
+    cx.simulate_keystrokes("shift-f");
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("diff-pane").unwrap().size.width, initial);
+    assert_eq!(cx.debug_bounds("files-tree-pane").unwrap().size.width, tree);
+    assert_eq!(cx.debug_bounds("detail-rail").unwrap().size.width, rail);
+
+    cx.simulate_keystrokes("shift-f h");
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("diff-pane").unwrap().size.width, initial);
+}
+
+#[gpui::test]
+fn approving_shows_a_spinner_without_changing_the_button_bounds(cx: &mut TestAppContext) {
+    let harness = harness();
+    let (_root, view, cx) = open_detail(&harness, cx);
+    let before = cx.debug_bounds("detail-approve").unwrap();
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.actions.approving = true;
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("detail-approve").unwrap(), before);
+    assert!(
+        before.contains(&cx.debug_bounds("activity-indicator").unwrap().center()),
+        "the spinner replaces the approval button's glyph"
     );
 }

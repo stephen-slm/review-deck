@@ -26,7 +26,7 @@ use review_deck_core::services::flags::{self, FlagRule};
 use review_deck_core::services::{Core, PrSizeThresholds, ReviewTemplate};
 
 use super::assign::{LabelPicker, PickerEvent, ReviewerPicker};
-use super::diff_pane::{DiffPane, DiffPaneEvent};
+use super::diff_pane::{ContextRequest, DiffPane, DiffPaneEvent};
 use super::file_tree::{FileTree, FileTreeEvent, TreeFile};
 use super::threads::{ConversationView, ReviewUi};
 use super::viewed::{MemoryViewedStore, PrViewedStore, ViewedStore};
@@ -216,6 +216,13 @@ impl<T> Loaded<T> {
     }
 }
 
+fn share_files(previous: Option<&Arc<Vec<PrFile>>>, files: Vec<PrFile>) -> Arc<Vec<PrFile>> {
+    previous
+        .filter(|previous| previous.as_ref() == &files)
+        .cloned()
+        .unwrap_or_else(|| Arc::new(files))
+}
+
 /// The request kinds that carry generation numbers.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Load {
@@ -227,7 +234,6 @@ enum Load {
     Comments,
     Branch,
     Tools,
-    Content(String),
 }
 
 /// What a refresh reloads after the PR.
@@ -238,6 +244,8 @@ enum RefreshKind {
     /// The timer: the checks, and the rest only when the PR changed.
     Poll,
 }
+
+type RefreshCompletion = Box<dyn FnOnce(&mut PrDetail, bool, &mut Context<PrDetail>)>;
 
 /// The settings the page reads when it opens and before each refresh.
 #[derive(Clone, Debug, Default)]
@@ -313,23 +321,26 @@ pub struct PrDetail {
     refresh_kind: RefreshKind,
     /// A refresh was asked for (after an action) while one was in flight; it runs next.
     refresh_again: bool,
+    /// Reconcile against a refresh started after the write, not one already in flight.
+    refresh_completions: Vec<RefreshCompletion>,
     pub(super) refresh_error: Option<String>,
     pub(super) last_refreshed: Option<DateTime<Utc>>,
     /// The details requested when the page opened have not been superseded by a refresh.
     opened: bool,
     pub(super) checks: Loaded<Vec<CheckRun>>,
     pub(super) commits: Loaded<Vec<PrCommit>>,
-    pub(super) files: Loaded<Vec<PrFile>>,
+    pub(super) files: Loaded<Arc<Vec<PrFile>>>,
+    files_head: Arc<str>,
     /// Raw comments and review threads, for the conversation and inline threads.
     pub(super) comments: Loaded<PrComments>,
     /// Threads, the comment composer, the pending review and the conversation's UI state.
     pub(super) review: ReviewUi,
     since_last_review: bool,
-    since_files: Option<Vec<PrFile>>,
+    since_files: Option<Arc<Vec<PrFile>>>,
     /// Attachment UUIDs whose signed URLs were asked for (`resolve_attachments`).
     pub(super) attachments_asked: std::collections::HashSet<String>,
     /// The files last handed to the tree and diff, so unchanged refreshes skip re-highlighting.
-    shown_files: Option<Vec<PrFile>>,
+    shown_files: Option<Arc<Vec<PrFile>>>,
     pub(super) tools: Option<ToolAvailability>,
     /// The tracked local clone of the PR's repo (`trackedRepo.localPath`).
     pub(super) local_path: Option<String>,
@@ -450,12 +461,14 @@ impl PrDetail {
             refreshing: false,
             refresh_kind: RefreshKind::Full,
             refresh_again: false,
+            refresh_completions: Vec::new(),
             refresh_error: None,
             last_refreshed: None,
             opened: true,
             checks: Loaded::default(),
             commits: Loaded::default(),
             files: Loaded::default(),
+            files_head: Arc::from(""),
             comments: Loaded::default(),
             review: ReviewUi::new(window, cx),
             since_last_review: false,
@@ -579,7 +592,7 @@ impl PrDetail {
     pub fn shown_paths(&self) -> Vec<String> {
         self.shown_files
             .iter()
-            .flatten()
+            .flat_map(|files| files.iter())
             .map(|f| f.filename.clone())
             .collect()
     }
@@ -725,6 +738,15 @@ impl PrDetail {
         self.start_refresh(RefreshKind::Full, cx);
     }
 
+    pub(super) fn reconcile_after_refresh(
+        &mut self,
+        completion: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.refresh_completions.push(Box::new(completion));
+        self.refresh(cx);
+    }
+
     fn start_refresh(&mut self, kind: RefreshKind, cx: &mut Context<Self>) {
         let Some(core) = self.core.clone() else {
             return;
@@ -741,6 +763,7 @@ impl PrDetail {
             .as_ref()
             .map(|pr| (pr.repo_owner.clone(), pr.repo_name.clone(), pr.number));
         let node_id = self.node_id.clone();
+        let completions = std::mem::take(&mut self.refresh_completions);
         self.spawn_load(
             Load::Pr,
             move |core| {
@@ -751,7 +774,8 @@ impl PrDetail {
                 }
                 .map_err(|e| e.to_string())
             },
-            |this, result, cx| {
+            move |this, result, cx| {
+                let refreshed = result.as_ref().is_ok_and(|pr| pr.node_id == this.node_id);
                 this.refreshing = false;
                 this.refresh_activity.update(cx, |activity, cx| {
                     activity.set_active(false, Default::default(), cx)
@@ -787,6 +811,9 @@ impl PrDetail {
                         this.refresh_error = Some(error);
                     }
                 }
+                for completion in completions {
+                    completion(this, refreshed, cx);
+                }
                 if std::mem::take(&mut this.refresh_again) {
                     this.start_refresh(RefreshKind::Full, cx);
                 }
@@ -811,9 +838,10 @@ impl PrDetail {
             self.tree.update(cx, |tree, cx| tree.set_viewed(marks, cx));
             self.pane.update(cx, |pane, cx| pane.reload_viewed(cx));
         }
-        // A new head's files replace the shown ones even when unchanged, so the diff
-        // re-reads its marks.
+        // The comparison and the published file set belong to the old head, even if
+        // the new head returns identical patches.
         if head_moved {
+            self.since_files = None;
             self.shown_files = None;
         }
         if self
@@ -837,8 +865,12 @@ impl PrDetail {
         }
         self.review_bodies = bodies;
 
-        let expandable =
-            !pr.repo_owner.is_empty() && !pr.repo_name.is_empty() && !pr.head_ref.is_empty();
+        // Wait for fresh PR metadata before authorizing expansion on a cached diff.
+        let context_head = (fetched
+            && !pr.repo_owner.is_empty()
+            && !pr.repo_name.is_empty()
+            && !pr.head_ref_oid.is_empty())
+        .then(|| Arc::from(pr.head_ref_oid.as_str()));
         let editor = self.settings.editor.then(|| pr.repo_name.clone());
         let since = last_review_commit(&pr.reviews, self.state.read(cx).viewer_login())
             .map(|_| self.since_last_review);
@@ -847,7 +879,7 @@ impl PrDetail {
             self.since_files = None;
         }
         self.pane.update(cx, |pane, cx| {
-            pane.set_expandable(expandable, cx);
+            pane.set_context_head(context_head, cx);
             pane.set_editor_project(editor, cx);
             pane.set_since_last_review(since, cx);
         });
@@ -1009,6 +1041,7 @@ impl PrDetail {
             return;
         };
         let (owner, repo, number) = (pr.repo_owner.clone(), pr.repo_name.clone(), pr.number);
+        let head: Arc<str> = Arc::from(pr.head_ref_oid.as_str());
         self.files.start();
         if self.shown_files.is_none() {
             self.pane.update(cx, |pane, cx| pane.set_loading(true, cx));
@@ -1020,8 +1053,19 @@ impl PrDetail {
                     .get_pr_files(&owner, &repo, number)
                     .map_err(|e| e.to_string())
             },
-            |this, result, cx| {
+            move |this, result, cx| {
+                if this
+                    .pr
+                    .as_ref()
+                    .is_none_or(|pr| pr.head_ref_oid != head.as_ref())
+                {
+                    return;
+                }
                 let failed = result.as_ref().err().cloned();
+                let result = result.map(|files| {
+                    this.files_head = head;
+                    share_files(this.files.value.as_ref(), files)
+                });
                 this.files.finish(result);
                 if let Some(error) = failed
                     && this.shown_files.is_none()
@@ -1050,11 +1094,9 @@ impl PrDetail {
         let Some(base) = last_review_commit(&pr.reviews, self.state.read(cx).viewer_login()) else {
             return;
         };
-        let (owner, repo, head) = (
-            pr.repo_owner.clone(),
-            pr.repo_name.clone(),
-            pr.head_ref_oid.clone(),
-        );
+        let (owner, repo) = (pr.repo_owner.clone(), pr.repo_name.clone());
+        let head: Arc<str> = Arc::from(pr.head_ref_oid.as_str());
+        let requested_head = head.clone();
         if show_loading {
             self.pane.update(cx, |pane, cx| pane.set_loading(true, cx));
         }
@@ -1065,9 +1107,19 @@ impl PrDetail {
                     .get_files_since_commit(&owner, &repo, &base, &head)
                     .map_err(|e| e.to_string())
             },
-            |this, result, cx| {
+            move |this, result, cx| {
+                if !this.since_last_review
+                    || this
+                        .pr
+                        .as_ref()
+                        .is_none_or(|pr| pr.head_ref_oid != requested_head.as_ref())
+                {
+                    return;
+                }
                 // A failed comparison falls back to every change, as the page did.
-                this.since_files = result.ok();
+                this.since_files = result
+                    .ok()
+                    .map(|files| share_files(this.since_files.as_ref(), files));
                 this.pane.update(cx, |pane, cx| pane.set_loading(false, cx));
                 this.show_files(cx);
             },
@@ -1075,24 +1127,42 @@ impl PrDetail {
         );
     }
 
-    /// Hands the active file set to the tree and the diff when it changed.
+    /// Hands the active file set to the tree and diff only when its data changed.
     fn show_files(&mut self, cx: &mut Context<Self>) {
-        let active = if self.since_last_review {
-            self.since_files.as_ref().or(self.files.value.as_ref())
-        } else {
-            self.files.value.as_ref()
-        };
-        let Some(active) = active.cloned() else {
+        let Some(pr) = &self.pr else {
             return;
         };
-        if self.shown_files.as_ref() == Some(&active) {
+        let full = self
+            .files
+            .value
+            .as_ref()
+            .filter(|_| pr.head_ref_oid == self.files_head.as_ref());
+        let active = if self.since_last_review {
+            self.since_files.as_ref().or(full)
+        } else {
+            full
+        };
+        let Some(active) = active else {
+            return;
+        };
+        if self
+            .shown_files
+            .as_ref()
+            .is_some_and(|shown| Arc::ptr_eq(shown, active) || shown.as_ref() == active.as_ref())
+        {
             return;
         }
+        let active = active.clone();
+        let head = if pr.head_ref_oid == self.files_head.as_ref() {
+            self.files_head.clone()
+        } else {
+            Arc::from(pr.head_ref_oid.as_str())
+        };
         self.tree.update(cx, |tree, cx| {
             tree.set_files(active.iter().map(TreeFile::from_pr_file).collect(), cx)
         });
         self.pane
-            .update(cx, |pane, cx| pane.set_files(active.clone(), cx));
+            .update(cx, |pane, cx| pane.set_files(head, active.clone(), cx));
         self.shown_files = Some(active);
     }
 
@@ -1103,7 +1173,7 @@ impl PrDetail {
         cx: &mut Context<Self>,
     ) {
         match event {
-            DiffPaneEvent::ExpandContext { path, .. } => self.fetch_content(path.clone(), cx),
+            DiffPaneEvent::ExpandContext(request) => self.fetch_content(request.clone(), cx),
             DiffPaneEvent::ViewedChanged { path, viewed } => self
                 .tree
                 .update(cx, |tree, cx| tree.set_file_viewed(path, *viewed, cx)),
@@ -1111,7 +1181,12 @@ impl PrDetail {
                 self.tree.update(cx, |tree, cx| tree.reveal(path, cx))
             }
             DiffPaneEvent::SinceLastReviewToggled(on) => self.set_since_last_review(*on, cx),
-            DiffPaneEvent::FocusTree => self.tree.read(cx).focus_handle(cx).focus(window),
+            DiffPaneEvent::FocusTree => {
+                self.pane
+                    .update(cx, |pane, cx| pane.set_focus_mode(false, cx));
+                self.tree.read(cx).focus_handle(cx).focus(window);
+            }
+            DiffPaneEvent::FocusModeChanged => cx.notify(),
             DiffPaneEvent::LineSelected {
                 path,
                 side,
@@ -1138,27 +1213,32 @@ impl PrDetail {
         cx.notify();
     }
 
-    /// Head content for context expansion: `GetFileContent(owner, repo, path, headRef)`
-    /// with the head branch name, as `DiffView` passed `pr.headRef`.
-    fn fetch_content(&mut self, path: String, cx: &mut Context<Self>) {
-        let Some(pr) = self.pr.as_ref().filter(|pr| !pr.head_ref.is_empty()) else {
+    /// GitHub's per-file contents links address the base repository at the
+    /// PR's immutable head, including for fork PRs.
+    fn fetch_content(&mut self, request: ContextRequest, cx: &mut Context<Self>) {
+        if !self.pane.read(cx).expects_content(&request) {
+            return;
+        }
+        let Some(pr) = self
+            .pr
+            .as_ref()
+            .filter(|pr| pr.head_ref_oid == request.head())
+        else {
             self.pane
-                .update(cx, |pane, cx| pane.content_failed(&path, cx));
+                .update(cx, |pane, cx| pane.content_failed(&request, cx));
             return;
         };
-        let git_ref = pr.head_ref.clone();
         let (owner, repo) = (pr.repo_owner.clone(), pr.repo_name.clone());
-        let file = path.clone();
-        self.spawn_load(
-            Load::Content(path.clone()),
+        let fetch = request.clone();
+        self.spawn_action(
             move |core| {
                 core.pull_requests()
-                    .get_file_content(&owner, &repo, &file, &git_ref)
+                    .get_file_content(&owner, &repo, fetch.path(), fetch.head())
             },
             move |this, result, cx| {
                 this.pane.update(cx, |pane, cx| match result {
-                    Ok(text) => pane.set_file_content(&path, &text, cx),
-                    Err(_) => pane.content_failed(&path, cx),
+                    Ok(text) => pane.set_file_content(request, text, cx),
+                    Err(_) => pane.content_failed(&request, cx),
                 });
             },
             cx,
@@ -1258,6 +1338,8 @@ impl PrDetail {
                 self.focus.focus(window);
             }
             Section::Checks | Section::Commits => {
+                self.pane
+                    .update(cx, |pane, cx| pane.set_focus_mode(false, cx));
                 if let Some(index) = self.rail_index(section) {
                     self.rail_scroll.scroll_to_item(index);
                 }

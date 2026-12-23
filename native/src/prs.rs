@@ -6,11 +6,13 @@
 //! ignored), so badges reflect what has been loaded.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use gpui::Context;
+use review_deck_core::Error;
 use review_deck_core::github::models::{PrPage, PullRequest};
 use review_deck_core::services::filters::{self, ViewerTeam};
 use review_deck_core::services::flags::{self, FlagRule};
@@ -529,11 +531,7 @@ impl AppState {
         let id = node_id.clone();
         self.spawn_background(
             merge_task_key(&node_id),
-            move || {
-                core.pull_requests()
-                    .merge_pr(&node_id, "SQUASH")
-                    .map_err(|e| e.to_string())
-            },
+            move || merge_list_pr(&core, &node_id),
             move |state, result, cx| {
                 state.prs.merging.remove(&id);
                 done(state, cx);
@@ -543,7 +541,7 @@ impl AppState {
                             state.refresh_list(key, cx);
                         }
                     }
-                    Err(message) => state.prs.error = Some(message),
+                    Err(error) => state.prs.error = Some(error.to_string()),
                 }
             },
             cx,
@@ -553,6 +551,79 @@ impl AppState {
 
 fn merge_task_key(node_id: &str) -> String {
     format!("prs:merge:{node_id}")
+}
+
+pub(crate) fn outcome_unknown(error: &Error) -> bool {
+    error
+        .github()
+        .is_some_and(|error| error.mutation_outcome_unknown())
+}
+
+pub(crate) fn unconfirmed_message(
+    action: &str,
+    error: &Error,
+    refreshed: bool,
+    check: &str,
+) -> String {
+    let refresh_note = if refreshed {
+        ""
+    } else {
+        " Could not refresh pull request status."
+    };
+    format!("GitHub did not confirm {action}.{refresh_note} {check} ({error})")
+}
+
+pub(crate) const CHECK_MERGE: &str = "Check the pull request on GitHub before trying again.";
+
+pub(crate) fn observed_merge(pr: &PullRequest) -> Option<&'static str> {
+    if pr.state == "MERGED" {
+        Some("merged")
+    } else if pr.is_in_merge_queue {
+        Some("enqueued")
+    } else {
+        None
+    }
+}
+
+pub(crate) enum ListMergeError {
+    Rejected(Error),
+    Unconfirmed { error: Error, refreshed: bool },
+}
+
+impl fmt::Display for ListMergeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Rejected(error) => fmt::Display::fmt(error, f),
+            Self::Unconfirmed { error, refreshed } => f.write_str(&unconfirmed_message(
+                "the merge",
+                error,
+                *refreshed,
+                CHECK_MERGE,
+            )),
+        }
+    }
+}
+
+pub(crate) fn merge_list_pr(core: &Core, node_id: &str) -> Result<(), ListMergeError> {
+    let prs = core.pull_requests();
+    match prs.merge_pr(node_id, "SQUASH") {
+        Ok(_) => Ok(()),
+        Err(error) if outcome_unknown(&error) => {
+            let refreshed = prs.get_single_pr_by_node_id(node_id);
+            match refreshed {
+                Ok(pr) if pr.node_id == node_id && observed_merge(&pr).is_some() => Ok(()),
+                Ok(pr) => Err(ListMergeError::Unconfirmed {
+                    error,
+                    refreshed: pr.node_id == node_id,
+                }),
+                Err(_) => Err(ListMergeError::Unconfirmed {
+                    error,
+                    refreshed: false,
+                }),
+            }
+        }
+        Err(error) => Err(ListMergeError::Rejected(error)),
+    }
 }
 
 #[cfg(test)]

@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{AppContext as _, Entity, Focusable as _, Modifiers, TestAppContext, VisualTestContext};
-use review_deck_core::github::Transport;
 use review_deck_core::github::fake::FakeTransport;
+use review_deck_core::github::{GithubError, GraphQlRequest, HttpResponse, Transport};
 use review_deck_core::services::Core;
 use review_deck_core::storage::Db;
 use tempfile::TempDir;
@@ -30,14 +30,18 @@ pub(super) struct Harness {
 }
 
 pub(super) fn harness(signed_in: bool) -> Harness {
+    harness_with_transport(signed_in, |fake| Arc::new(fake))
+}
+
+fn harness_with_transport(
+    signed_in: bool,
+    make_transport: impl FnOnce(FakeTransport) -> Arc<dyn Transport>,
+) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let fake = FakeTransport::new();
-    let transport = fake.clone();
+    let transport = make_transport(fake.clone());
     let db = Db::open(dir.path().join("reviewdeck.db")).unwrap();
-    let core = Core::open_with(db, move |_: &str| {
-        Ok(Arc::new(transport.clone()) as Arc<dyn Transport>)
-    })
-    .unwrap();
+    let core = Core::open_with(db, move |_: &str| Ok(transport.clone())).unwrap();
     if signed_in {
         fake.on_graphql("{viewer{", VIEWER);
         core.auth().login("tok").unwrap();
@@ -167,7 +171,38 @@ fn an_invalid_token_shows_the_error_and_stays_on_onboarding(cx: &mut TestAppCont
     let error = cx
         .update(|_, cx| state.read(cx).auth_error.clone())
         .unwrap();
-    assert!(error.contains("invalid token"), "{error}");
+    assert!(
+        error.contains("invalid token") && error.contains("Bad credentials"),
+        "{error}"
+    );
+    assert!(cx.debug_bounds("auth-error").is_some());
+}
+
+#[gpui::test]
+fn signing_in_offline_reports_connectivity_not_bad_credentials(cx: &mut TestAppContext) {
+    struct Offline;
+    impl Transport for Offline {
+        fn graphql(&self, _: &GraphQlRequest) -> review_deck_core::Result<HttpResponse> {
+            Err(GithubError::Transport("network unreachable".into()).into())
+        }
+
+        fn get(&self, _: &str, _: Option<&str>) -> review_deck_core::Result<HttpResponse> {
+            unreachable!("sign-in only queries GraphQL")
+        }
+    }
+    let harness = harness_with_transport(false, |_| Arc::new(Offline));
+    let (root, cx) = open(&harness, cx);
+    type_token(&root, "ghp_existing", cx);
+    click(cx, "token-connect");
+
+    let state = state(&root, cx);
+    let error = cx
+        .update(|_, cx| state.read(cx).auth_error.clone())
+        .unwrap();
+    assert!(error.contains("could not connect to GitHub"), "{error}");
+    assert!(!error.contains("invalid token"), "{error}");
+    assert_eq!(route(&root, cx), Route::Onboarding);
+    assert_eq!(setting(&harness, "github_token"), None);
     assert!(cx.debug_bounds("auth-error").is_some());
 }
 

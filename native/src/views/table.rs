@@ -33,7 +33,7 @@ use review_deck_core::services::table::{SortColumn, compare, matches_search, tim
 
 use crate::activity::ActivityIndicator;
 use crate::assets::AppIcon;
-use crate::prs::{ListKey, PrStore};
+use crate::prs::{ListKey, PrStore, merge_list_pr};
 use crate::route::Route;
 use crate::state::AppState;
 use crate::theme::{CODE_FONT_FAMILY, Palette};
@@ -834,11 +834,7 @@ impl PrTable {
                 verb: "Marked",
                 failed: "Could not mark ready for review",
             },
-            |core, pr| {
-                core.pull_requests()
-                    .mark_ready_for_review(&pr.node_id)
-                    .map_err(|e| e.to_string())
-            },
+            |core, pr| core.pull_requests().mark_ready_for_review(&pr.node_id),
             cx,
         );
     }
@@ -854,23 +850,18 @@ impl PrTable {
                 verb: "Merged",
                 failed: "Could not merge",
             },
-            |core, pr| {
-                core.pull_requests()
-                    .merge_pr(&pr.node_id, "SQUASH")
-                    .map(|_| ())
-                    .map_err(|e| e.to_string())
-            },
+            |core, pr| merge_list_pr(core, &pr.node_id),
             cx,
         );
     }
 
     /// Runs `op` on each PR in turn (later ones still run when one fails), leaves visual
     /// mode, then reports in a toast and refreshes the lists.
-    fn run_bulk(
+    fn run_bulk<E: std::fmt::Display + 'static>(
         &mut self,
         prs: Vec<PullRequest>,
         text: Bulk,
-        op: fn(&Core, &PullRequest) -> std::result::Result<(), String>,
+        op: fn(&Core, &PullRequest) -> Result<(), E>,
         cx: &mut Context<Self>,
     ) {
         let Some(core) = self.state.read(cx).core.clone() else {

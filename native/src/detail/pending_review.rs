@@ -14,10 +14,11 @@ use review_deck_core::github::DraftThread;
 use super::composer::{draft_thread, location};
 use super::diff_model::Side;
 use super::diff_pane::BlockAnchor;
-use super::header::icon;
+use super::header::{action_contents, icon};
 use super::threads::{box_button, chip};
 use super::view::PrDetail;
 use crate::assets::AppIcon;
+use crate::prs::{outcome_unknown, unconfirmed_message};
 use crate::theme::Palette;
 use crate::views::{TEXT_SM, TEXT_XS};
 
@@ -148,25 +149,24 @@ impl PrDetail {
         cx: &mut Context<Self>,
     ) {
         let drafts = self.drafts(cx);
-        if drafts.is_empty() || self.review.pending_submitting {
+        if drafts.is_empty() || self.review.pending_submitting.is_some() {
             return;
         }
         let body = self.review.review_body_input.read(cx).value().to_string();
         let threads: Vec<DraftThread> = drafts.iter().map(DraftComment::thread).collect();
         let submitted: Vec<u64> = drafts.iter().map(|d| d.id).collect();
         let node = self.node_id.clone();
-        self.review.pending_submitting = true;
+        self.review.pending_submitting = Some(event);
         self.review.pending_error = None;
         self.spawn_action_in(
             move |core| {
                 core.pull_requests()
                     .submit_batch_review(&node, &body, event, &threads)
-                    .map_err(|e| e.to_string())
             },
             move |this, result, window, cx| {
-                this.review.pending_submitting = false;
                 match result {
                     Ok(()) => {
+                        this.review.pending_submitting = None;
                         let node = this.node_id.clone();
                         this.state.update(cx, |state, _| {
                             for id in submitted {
@@ -180,7 +180,24 @@ impl PrDetail {
                         this.sync_blocks(cx);
                         this.refresh(cx);
                     }
-                    Err(error) => this.review.pending_error = Some(error),
+                    Err(error) if outcome_unknown(&error) => {
+                        this.reconcile_after_refresh(
+                            move |this, refreshed, _| {
+                                this.review.pending_submitting = None;
+                                this.review.pending_error = Some(unconfirmed_message(
+                                    "the review submission",
+                                    &error,
+                                    refreshed,
+                                    "Check that the review and its comments are not already on GitHub before submitting again.",
+                                ));
+                            },
+                            cx,
+                        );
+                    }
+                    Err(error) => {
+                        this.review.pending_submitting = None;
+                        this.review.pending_error = Some(error.to_string());
+                    }
                 }
             },
             window,
@@ -316,13 +333,13 @@ impl PrDetail {
                 ),
                 _ => (AppIcon::Send.path(), None, p.text),
             };
+            let busy = submitting == Some(event);
             let selector = format!("pending-submit-{event}");
             div()
                 .id(SharedString::from(selector.clone()))
                 .debug_selector(move || selector.clone())
                 .flex()
                 .items_center()
-                .gap(px(6.))
                 .rounded_md()
                 .px_3()
                 .py(px(6.))
@@ -333,26 +350,15 @@ impl PrDetail {
                     Some(bg) => el.bg(bg),
                     None => el.border_1().border_color(p.border).bg(p.panel),
                 })
-                .map(|el| {
-                    if submitting {
-                        el.opacity(0.5)
-                    } else {
-                        el.cursor_pointer()
-                            .hover(|s| s.opacity(0.9))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.submit_pending_review(event, window, cx)
-                            }))
-                    }
+                .when(submitting.is_some() && !busy, |el| el.opacity(0.5))
+                .when(submitting.is_none(), |el| {
+                    el.cursor_pointer()
+                        .hover(|s| s.opacity(0.9))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.submit_pending_review(event, window, cx)
+                        }))
                 })
-                .child(icon(
-                    if submitting {
-                        IconName::LoaderCircle.path()
-                    } else {
-                        glyph
-                    },
-                    12.,
-                ))
-                .child(label)
+                .child(action_contents(glyph, 12., label, None, fg, p, busy))
         };
         let buttons = div()
             .flex()
@@ -374,7 +380,7 @@ impl PrDetail {
                     .text_size(px(TEXT_XS))
                     .text_color(p.muted)
                     .map(|el| {
-                        if submitting {
+                        if submitting.is_some() {
                             el.opacity(0.5)
                         } else {
                             el.cursor_pointer()

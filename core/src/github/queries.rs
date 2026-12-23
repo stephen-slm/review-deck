@@ -751,17 +751,9 @@ impl Client {
             }
         };
         if response.status != 200 {
-            self.logf(
-                "rest:myPRs",
-                &format!(
-                    "ERROR ({}): status {}: {}",
-                    since(start),
-                    response.status,
-                    String::from_utf8_lossy(&response.body)
-                ),
-            );
-            let message = format!("search PRs: HTTP {}", response.status);
-            return Err(GithubError::from_status(&response, message).into());
+            let error = GithubError::from_api_status(&response);
+            self.logf("rest:myPRs", &format!("ERROR ({}): {error}", since(start)));
+            return Err(wrap("search PRs", error));
         }
 
         let result: RestSearchResult =

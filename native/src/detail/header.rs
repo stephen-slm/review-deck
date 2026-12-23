@@ -12,6 +12,7 @@ use review_deck_core::github::models::PullRequest;
 use review_deck_core::services::format::time_ago;
 
 use super::view::PrDetail;
+use crate::activity::BusyGlyph;
 use crate::assets::AppIcon;
 use crate::theme::{CODE_FONT_FAMILY, Palette};
 use crate::ui::badges::{self, ChecksStatus};
@@ -33,13 +34,67 @@ pub(super) fn kbd(key: &'static str, color: Hsla, p: Palette) -> Div {
         .child(key)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ActionControl {
+    Enabled,
+    Disabled,
+    Busy,
+}
+
+impl ActionControl {
+    pub(super) fn new(disabled: bool, busy: bool) -> Self {
+        if busy {
+            Self::Busy
+        } else if disabled {
+            Self::Disabled
+        } else {
+            Self::Enabled
+        }
+    }
+}
+
+pub(super) fn action_glyph(glyph: SharedString, size: f32, busy: bool, color: Hsla) -> Div {
+    div()
+        .size(px(size))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .map(|el| {
+            if busy {
+                el.child(BusyGlyph(color))
+            } else {
+                el.child(icon(glyph, size))
+            }
+        })
+}
+
+pub(super) fn action_contents(
+    glyph: SharedString,
+    size: f32,
+    label: impl Into<SharedString>,
+    shortcut: Option<&'static str>,
+    color: Hsla,
+    p: Palette,
+    busy: bool,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .when(busy, |el| el.opacity(0.6))
+        .child(action_glyph(glyph, size, busy, color))
+        .child(label.into())
+        .when_some(shortcut, |el, key| el.child(kbd(key, color, p)))
+}
+
 /// A small outlined header button.
-pub(super) fn header_button(
+fn header_button(
     id: &'static str,
     glyph: SharedString,
     label: impl Into<SharedString>,
     shortcut: Option<&'static str>,
-    disabled: bool,
+    state: ActionControl,
     p: Palette,
 ) -> Stateful<Div> {
     div()
@@ -48,7 +103,6 @@ pub(super) fn header_button(
         .flex()
         .flex_shrink_0()
         .items_center()
-        .gap(px(6.))
         .rounded_md()
         .border_1()
         .border_color(p.border)
@@ -56,17 +110,20 @@ pub(super) fn header_button(
         .py(px(5.))
         .text_size(px(TEXT_XS))
         .text_color(p.muted)
-        .map(|el| {
-            if disabled {
-                el.opacity(0.4)
-            } else {
-                el.cursor_pointer()
-                    .hover(move |s| s.bg(p.raised).text_color(p.text))
-            }
+        .when(state == ActionControl::Disabled, |el| el.opacity(0.4))
+        .when(state == ActionControl::Enabled, |el| {
+            el.cursor_pointer()
+                .hover(move |s| s.bg(p.raised).text_color(p.text))
         })
-        .child(icon(glyph, 14.))
-        .child(label.into())
-        .when_some(shortcut, |el, key| el.child(kbd(key, p.muted, p)))
+        .child(action_contents(
+            glyph,
+            14.,
+            label,
+            shortcut,
+            p.muted,
+            p,
+            state == ActionControl::Busy,
+        ))
 }
 
 fn avatar(url: &str, login: &str, size: f32, p: Palette) -> AnyElement {
@@ -324,7 +381,7 @@ impl PrDetail {
                     IconName::ExternalLink.path(),
                     "Open in GitHub",
                     Some("o"),
-                    false,
+                    ActionControl::Enabled,
                     p,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_in_github(cx))),
@@ -335,16 +392,14 @@ impl PrDetail {
                     IconName::Copy.path(),
                     "Copy",
                     Some("c"),
-                    false,
+                    ActionControl::Enabled,
                     p,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.copy_pr(cx))),
             )
             // Workspace actions need the repo tracked with a local path.
             .when(self.local_path.is_some(), |el| {
-                let label = if self.checking_out {
-                    "Checking out...".to_owned()
-                } else if on_head {
+                let label = if on_head {
                     format!("On {}", pr.head_ref)
                 } else {
                     "Checkout".to_owned()
@@ -365,7 +420,7 @@ impl PrDetail {
                         AppIcon::Download.path(),
                         label,
                         None,
-                        disabled,
+                        ActionControl::new(!gh, self.checking_out),
                         p,
                     )
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
@@ -379,7 +434,7 @@ impl PrDetail {
                         AppIcon::Terminal.path(),
                         "Open Terminal",
                         None,
-                        false,
+                        ActionControl::Enabled,
                         p,
                     )
                     .tooltip(|window, cx| {

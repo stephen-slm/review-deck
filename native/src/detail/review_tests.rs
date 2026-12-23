@@ -406,6 +406,45 @@ fn staged_comments_build_a_pending_review_that_submits_together(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn ambiguous_batch_review_refreshes_and_keeps_drafts(cx: &mut TestAppContext) {
+    let harness = harness();
+    harness
+        .fake
+        .on_graphql_response("addPullRequestReview(", 504, "<html>proxy timed out</html>");
+    let (view, cx) = open(&harness, cx);
+    click_line(cx, "code-0-new-12", Modifiers::none());
+    cx.simulate_input("Keep this draft");
+    cx.simulate_keystrokes("shift-enter");
+    click(cx, "pending-review-toggle");
+    cx.update(|window, cx| {
+        let input = view.read(cx).review.review_body_input.clone();
+        input.update(cx, |input, cx| input.set_value("Summary", window, cx));
+    });
+
+    let before = calls(&harness, "pullRequest(number: $number)").len();
+    let comments_before = calls(&harness, COMMENTS).len();
+    click(cx, "pending-submit-COMMENT");
+
+    assert_eq!(calls(&harness, "addPullRequestReview(").len(), 1);
+    assert_eq!(
+        calls(&harness, "pullRequest(number: $number)").len(),
+        before + 1
+    );
+    assert!(calls(&harness, COMMENTS).len() > comments_before);
+    assert_eq!(
+        input_value(&view, cx, |v| v.review.review_body_input.clone()),
+        "Summary"
+    );
+    cx.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.drafts(cx)[0].body, "Keep this draft");
+        let error = view.review.pending_error.as_deref().unwrap();
+        assert!(error.contains("before submitting again"), "{error}");
+        assert!(!error.contains("<html>"), "{error}");
+    });
+}
+
+#[gpui::test]
 fn discarding_drops_every_draft(cx: &mut TestAppContext) {
     let harness = harness();
     let (view, cx) = open(&harness, cx);

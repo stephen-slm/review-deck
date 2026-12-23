@@ -11,7 +11,7 @@ use crate::error::{ResultExt, wrap};
 use crate::github::models::{
     CheckRun, Label, PrComments, PrCommit, PrFile, PrPage, PullRequest, User,
 };
-use crate::github::{Client, DraftThread, MergeMethod};
+use crate::github::{Client, DraftThread, GithubError, MergeMethod};
 use crate::storage::MetricsSnapshot;
 use crate::{Error, Result};
 
@@ -468,10 +468,13 @@ impl<'a> PullRequestService<'a> {
             Ok(()) => return Ok("merged".to_string()),
             Err(err) => err,
         };
-        let msg = err.to_string().to_lowercase();
-        if msg.contains("merge queue")
-            || msg.contains("required to use the merge queue")
-            || msg.contains("is in a merge queue")
+        // Enqueue is the alternative for a definitive rejection, not a retry on an
+        // unknown merge outcome (even if a proxy or execution error mentions the queue).
+        if let Some(error @ GithubError::GraphQl(messages)) = err.github()
+            && !error.mutation_outcome_unknown()
+            && messages
+                .iter()
+                .any(|message| message.to_ascii_lowercase().contains("merge queue"))
         {
             return match client.enqueue_pr(pr_node_id) {
                 Ok(()) => Ok("enqueued".to_string()),
@@ -947,6 +950,22 @@ mod tests {
         );
         let err = core.pull_requests().merge_pr("PR_1", "MERGE").unwrap_err();
         assert!(err.to_string().contains("not mergeable"), "{err}");
+
+        fake.on_graphql_response(
+            "mergePullRequest",
+            504,
+            r#"{"message":"merge queue temporarily unavailable"}"#,
+        );
+        let err = core.pull_requests().merge_pr("PR_1", "MERGE").unwrap_err();
+        assert!(err.github().unwrap().mutation_outcome_unknown());
+        assert_eq!(
+            fake.graphql_calls()
+                .iter()
+                .filter(|call| call.query.contains("enqueuePullRequest"))
+                .count(),
+            1,
+            "only the definitive rejection may enqueue",
+        );
     }
 
     #[test]

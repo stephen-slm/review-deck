@@ -226,7 +226,7 @@ impl AppState {
         cx.notify();
         self.spawn_background(
             "auth:login",
-            move || core.auth().login(&token).map_err(|e| e.to_string()),
+            move || core.auth().login(&token),
             |state, result, cx| {
                 state.login_pending = false;
                 match result {
@@ -235,14 +235,13 @@ impl AppState {
                         state.auth_error = None;
                         state.set_viewer(Some(viewer.into()), cx);
                     }
-                    Err(message) => {
+                    Err(error) => {
                         state.debug_log.push(
                             "auth:login",
-                            format!("ERROR: {message}"),
+                            format!("ERROR: {error}"),
                             LogLevel::Error,
                         );
-                        state.viewer = None;
-                        state.auth_error = Some(message);
+                        state.auth_error = Some(error.to_string());
                     }
                 }
             },

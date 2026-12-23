@@ -192,6 +192,9 @@ pub struct PrFile {
     pub patch: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub previous_filename: String,
+    /// Immutable commit parsed from GitHub's contents link, if present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_head: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

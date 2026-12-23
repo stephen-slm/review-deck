@@ -78,6 +78,7 @@ impl PrDetail {
         let Some(pr) = self.pr.clone() else {
             return root.child(self.render_missing(p, cx));
         };
+        let focused = self.centre == CentreTab::Files && self.pane.read(cx).focus_mode();
         let centre = div()
             .flex_1()
             .min_w_0()
@@ -101,36 +102,40 @@ impl PrDetail {
                             this.set_tree_width(Some(width), cx);
                         },
                     ))
-                    .child(
-                        div()
-                            .debug_selector(|| "files-tree-pane".into())
-                            .relative()
-                            .w(px(self.tree_width(window, cx)))
-                            .h_full()
-                            .flex_shrink_0()
-                            .border_r_1()
-                            .border_color(p.border_subtle)
-                            .child(self.tree.clone())
-                            .child(
-                                div()
-                                    .id("files-tree-resize")
-                                    .debug_selector(|| "files-tree-resize".into())
-                                    .absolute()
-                                    .top_0()
-                                    .bottom_0()
-                                    .right(px(-3.))
-                                    .w(px(6.))
-                                    .cursor_col_resize()
-                                    .hover(move |s| s.bg(p.accent.opacity(0.35)))
-                                    .on_drag(TreeEdgeDrag, |_, _, _, cx| cx.new(|_| Empty))
-                                    .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                                        // A double-click goes back to fitting the names.
-                                        if event.click_count() == 2 {
-                                            this.set_tree_width(None, cx);
-                                        }
-                                    })),
-                            ),
-                    )
+                    .when(!focused, |el| {
+                        el.child(
+                            div()
+                                .debug_selector(|| "files-tree-pane".into())
+                                .relative()
+                                .w(px(self.tree_width(window, cx)))
+                                .h_full()
+                                .flex_shrink_0()
+                                .border_r_1()
+                                .border_color(p.border_subtle)
+                                .child(self.tree.clone())
+                                .child(
+                                    div()
+                                        .id("files-tree-resize")
+                                        .debug_selector(|| "files-tree-resize".into())
+                                        .absolute()
+                                        .top_0()
+                                        .bottom_0()
+                                        .right(px(-3.))
+                                        .w(px(6.))
+                                        .cursor_col_resize()
+                                        .hover(move |s| s.bg(p.accent.opacity(0.35)))
+                                        .on_drag(TreeEdgeDrag, |_, _, _, cx| cx.new(|_| Empty))
+                                        .on_click(cx.listener(
+                                            |this, event: &ClickEvent, _, cx| {
+                                                // A double-click goes back to fitting the names.
+                                                if event.click_count() == 2 {
+                                                    this.set_tree_width(None, cx);
+                                                }
+                                            },
+                                        )),
+                                ),
+                        )
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -145,7 +150,7 @@ impl PrDetail {
                 CentreTab::Conversation => self.render_conversation(p, window, cx),
             });
         root.child(centre)
-            .child(self.render_rail(&pr, cx))
+            .when(!focused, |el| el.child(self.render_rail(&pr, cx)))
             .children(self.render_overlay(window, cx))
     }
 
@@ -308,7 +313,7 @@ impl PrDetail {
     /// The centre tabs, each keeping its width: in a narrow column the strip scrolls
     /// sideways instead of letting labels overlap.
     fn render_centre_tabs(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let files = self.files.value.as_ref().map(Vec::len);
+        let files = self.files.value.as_deref().map(Vec::len);
         let comments = self.conversation_count();
         let tab = |target: CentreTab| {
             let (id, glyph, label, count, key): (&'static str, SharedString, _, _, _) = match target

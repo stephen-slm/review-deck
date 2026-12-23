@@ -42,6 +42,28 @@ impl ActivityIndicator {
     }
 }
 
+/// Render an activity indicator only while a button is busy. The keyed holder is
+/// not updated by ticks; only the indicator view itself needs another frame.
+#[derive(IntoElement)]
+pub(crate) struct BusyGlyph(pub(crate) Hsla);
+
+impl RenderOnce for BusyGlyph {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let owner = window.use_keyed_state("busy-glyph", cx, |_, cx| {
+            cx.new(|_| ActivityIndicator {
+                active: true,
+                color: self.0,
+                ..ActivityIndicator::new()
+            })
+        });
+        let indicator = owner.read(cx).clone();
+        if indicator.read(cx).color != self.0 {
+            indicator.update(cx, |indicator, cx| indicator.set_active(true, self.0, cx));
+        }
+        indicator
+    }
+}
+
 impl Render for ActivityIndicator {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Only a drawn indicator schedules another tick; an unpainted view stops waking up.

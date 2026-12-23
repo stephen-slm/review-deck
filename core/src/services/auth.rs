@@ -2,8 +2,8 @@
 
 use super::Core;
 use crate::error::ResultExt;
-use crate::github::Client;
 use crate::github::models::ViewerInfo;
+use crate::github::{Client, GithubError};
 use crate::{Error, Result};
 
 /// Authentication with GitHub (Go's `AuthService`).
@@ -20,7 +20,19 @@ impl<'a> AuthService<'a> {
     /// service to the new client. Returns the viewer.
     pub fn login(&self, token: &str) -> Result<ViewerInfo> {
         let client = (self.core.shared.factory)(token).wrap_err("create github client")?;
-        let viewer = client.get_viewer().wrap_err("invalid token")?;
+        let viewer = client.get_viewer().map_err(|error| {
+            let context = match error.github() {
+                Some(GithubError::Auth { .. }) => "invalid token",
+                Some(GithubError::Http { status: 403, .. }) => "GitHub refused sign-in",
+                Some(GithubError::RateLimited { .. }) => "GitHub rate limited sign-in",
+                Some(GithubError::Transport(_)) => "could not connect to GitHub",
+                _ => "could not verify token with GitHub",
+            };
+            crate::error::wrap(context, error)
+        })?;
+        if viewer.login.is_empty() {
+            return Err(GithubError::Protocol("GitHub returned no signed-in user".into()).into());
+        }
 
         let db = self.core.db();
         db.set_setting("github_token", token)
@@ -89,6 +101,7 @@ impl<'a> AuthService<'a> {
 #[cfg(test)]
 mod tests {
     use crate::Error;
+    use crate::github::GithubError;
     use crate::github::fake::FakeTransport;
     use crate::services::test_support::*;
 
@@ -124,9 +137,40 @@ mod tests {
         fake.on_graphql_response("{viewer{", 401, r#"{"message":"Bad credentials"}"#);
         let core = core_with(&fake);
         let err = core.auth().login("bad").unwrap_err();
-        assert!(err.to_string().starts_with("invalid token: "), "{err}");
+        assert!(matches!(err.github(), Some(GithubError::Auth { .. })));
+        assert!(err.to_string().contains("Bad credentials"), "{err}");
         assert_eq!(core.db().get_setting("github_token").unwrap(), None);
         assert!(!core.auth().is_authenticated());
+    }
+
+    #[test]
+    fn login_distinguishes_refusal_and_secondary_rate_limit() {
+        let fake = FakeTransport::new();
+        let core = core_with(&fake);
+        fake.on_graphql_response(
+            "{viewer{",
+            403,
+            r#"{"message":"Resource not accessible by personal access token"}"#,
+        );
+        let refused = core.auth().login("tok").unwrap_err();
+        assert!(matches!(
+            refused.github(),
+            Some(GithubError::Http { status: 403, .. })
+        ));
+        assert!(refused.to_string().contains("GitHub refused sign-in"));
+
+        fake.on_graphql_response(
+            "{viewer{",
+            403,
+            r#"{"message":"You have exceeded a secondary rate limit."}"#,
+        );
+        let limited = core.auth().login("tok").unwrap_err();
+        assert!(matches!(
+            limited.github(),
+            Some(GithubError::RateLimited { .. })
+        ));
+        assert!(limited.to_string().contains("GitHub rate limited sign-in"));
+        assert_eq!(core.db().get_setting("github_token").unwrap(), None);
     }
 
     #[test]

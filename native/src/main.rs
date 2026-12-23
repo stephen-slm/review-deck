@@ -71,68 +71,7 @@ fn main() {
                 },
                 move |window, cx| match state {
                     Ok(state) => {
-                        // Development aid for screenshots: `REVIEW_DECK_START_ROUTE=settings`
-                        // (or `settings:tracking`, `reviews`, `flagged`, `pr:<node ID>`).
-                        #[cfg(debug_assertions)]
-                        {
-                            use review_deck_native::route::Route;
-                            let start = match std::env::var("REVIEW_DECK_START_ROUTE").as_deref() {
-                                Ok("settings" | "settings:tracking") => Some(Route::Settings),
-                                Ok("reviews") => Some(Route::Reviews),
-                                Ok("flagged") => Some(Route::Flagged),
-                                Ok(other) => other.strip_prefix("pr:").map(|id| Route::Detail {
-                                    node_id: id.to_owned(),
-                                }),
-                                _ => None,
-                            };
-                            if let Some(route) = start {
-                                state.update(cx, |state, cx| state.navigate(route, cx));
-                            }
-                        }
                         let root = cx.new(|cx| Root::new(state, window, cx));
-                        #[cfg(debug_assertions)]
-                        if std::env::var("REVIEW_DECK_START_ROUTE").as_deref()
-                            == Ok("settings:tracking")
-                            && let Some(review_deck_native::app::Screen::Settings(view)) =
-                                root.read(cx).screen()
-                        {
-                            let view = view.clone();
-                            use review_deck_native::views::settings::SettingsTab;
-                            view.update(cx, |view, cx| view.set_tab(SettingsTab::Tracking, cx));
-                        }
-                        // Development aid for screenshots: `REVIEW_DECK_OPEN_PALETTE=<query>`
-                        // opens the command palette once the window has drawn.
-                        #[cfg(debug_assertions)]
-                        if let Ok(query) = std::env::var("REVIEW_DECK_OPEN_PALETTE") {
-                            let handle = window.window_handle();
-                            let root = root.clone();
-                            cx.spawn(async move |cx| {
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_secs(3))
-                                    .await;
-                                handle
-                                    .update(cx, |_, window, cx| {
-                                        window.dispatch_action(
-                                            Box::new(review_deck_native::palette::TogglePalette),
-                                            cx,
-                                        );
-                                    })
-                                    .ok();
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_millis(300))
-                                    .await;
-                                handle
-                                    .update(cx, |_, window, cx| {
-                                        if let Some(palette) = root.read(cx).palette().cloned() {
-                                            palette.update(cx, |palette, cx| {
-                                                palette.set_query(&query, window, cx)
-                                            });
-                                        }
-                                    })
-                                    .ok();
-                            })
-                            .detach();
-                        }
                         cx.new(|cx| gpui_component::Root::new(root, window, cx))
                     }
                     Err(message) => {

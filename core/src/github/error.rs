@@ -1,10 +1,7 @@
 //! GitHub API errors.
-//!
-//! Every variant displays the same text Go's client produced for that failure, because the
-//! UI shows it and the Go code matched on substrings of it (`isTransientError`,
-//! the poller's `isRateLimited`).
 
 use chrono::{DateTime, Utc};
+use serde_json::Value;
 
 use super::HttpResponse;
 
@@ -33,7 +30,12 @@ pub enum GithubError {
     /// Any other non-success HTTP status.
     #[error("{message}")]
     Http { status: u16, message: String },
-    /// A network or protocol failure before a response arrived.
+    /// The request or response body could not be transferred.
+    #[error("{0}")]
+    Transport(String),
+    /// GitHub did not return a usable GraphQL response.
+    #[error("{0}")]
+    Protocol(String),
     #[error("{0}")]
     Other(String),
 }
@@ -44,12 +46,47 @@ impl GithubError {
         matches!(self, GithubError::Transient { .. }) || is_transient_message(&self.to_string())
     }
 
-    /// Classify a non-success response. `message` is the text Go's caller produced.
-    pub(crate) fn from_status(response: &HttpResponse, message: String) -> Self {
+    /// Whether a write might have reached GitHub without a definitive response.
+    pub fn mutation_outcome_unknown(&self) -> bool {
+        match self {
+            Self::Transport(_) | Self::Protocol(_) | Self::Transient { .. } => true,
+            Self::Http { status, .. } => *status == 408 || (500..600).contains(status),
+            Self::GraphQl(messages) => messages
+                .iter()
+                .any(|message| message.contains(EXECUTION_ERROR)),
+            _ => false,
+        }
+    }
+
+    /// Report the HTTP status and GitHub's JSON reason, never a raw proxy response.
+    pub(super) fn from_api_status(response: &HttpResponse) -> Self {
+        let mut message = format!("GitHub API returned {}", response.status_line());
+        if let Ok(reason) = serde_json::from_slice::<Value>(&response.body) {
+            let mut details = reason["errors"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| {
+                    api_message(entry.as_str().or_else(|| entry["message"].as_str()))
+                });
+            let primary = api_message(reason["message"].as_str()).or_else(|| details.next());
+            for (index, detail) in primary
+                .into_iter()
+                .chain(details.filter(|detail| Some(*detail) != primary))
+                .enumerate()
+            {
+                message.push_str(if index == 0 { ": " } else { "; " });
+                message.push_str(detail);
+            }
+        }
+        Self::from_status(response, message)
+    }
+
+    pub(super) fn from_status(response: &HttpResponse, message: String) -> Self {
         let status = response.status;
         match status {
             401 => GithubError::Auth { message },
-            403 | 429 if status == 429 || is_rate_limit_response(response) => {
+            403 | 429 if status == 429 || is_rate_limit_response(response, &message) => {
                 GithubError::RateLimited {
                     reset_at: rate_limit_reset(response),
                     message,
@@ -66,9 +103,19 @@ pub(crate) fn is_transient_message(message: &str) -> bool {
     message.contains("502") || message.contains("504") || message.contains(EXECUTION_ERROR)
 }
 
-fn is_rate_limit_response(response: &HttpResponse) -> bool {
+fn api_message(message: Option<&str>) -> Option<&str> {
+    message
+        .map(str::trim)
+        .filter(|text| !text.is_empty() && !text.starts_with('<'))
+}
+
+fn is_rate_limit_response(response: &HttpResponse, message: &str) -> bool {
     response.header("x-ratelimit-remaining") == Some("0")
         || response.header("retry-after").is_some()
+        || {
+            let message = message.to_ascii_lowercase();
+            message.contains("rate limit exceeded") || message.contains("secondary rate limit")
+        }
 }
 
 /// `x-ratelimit-reset` (Unix seconds), else now + `retry-after` seconds.

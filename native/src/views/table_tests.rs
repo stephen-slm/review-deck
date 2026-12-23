@@ -40,6 +40,8 @@ struct SearchTransport {
     merges: Arc<Mutex<Vec<String>>>,
     /// When set, `mergePullRequest` fails with this message.
     merge_error: Arc<Mutex<Option<&'static str>>>,
+    /// PR returned by a read that reconciles an ambiguous merge.
+    reconciled_pr: Arc<Mutex<Option<Value>>>,
     /// Node IDs passed to `markPullRequestReadyForReview`.
     readied: Arc<Mutex<Vec<String>>>,
 }
@@ -112,6 +114,14 @@ impl Transport for SearchTransport {
             return Ok(json_response(
                 &json!({"data": {"markPullRequestReadyForReview": {"pullRequest": {"id": id}}}})
                     .to_string(),
+            ));
+        }
+        if request
+            .query
+            .contains("node(id: $id){... on PullRequest{id,number")
+        {
+            return Ok(json_response(
+                &json!({"data": {"node": *self.reconciled_pr.lock().unwrap()}}).to_string(),
             ));
         }
         if !request.query.contains("search(") {
@@ -783,6 +793,25 @@ fn merge_failures_show_the_error(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn merge_row_reconciles_an_ambiguous_success_without_resubmitting(cx: &mut TestAppContext) {
+    let harness = harness();
+    mergeable(&harness.search);
+    *harness.search.merge_error.lock().unwrap() =
+        Some("Something went wrong while executing your query");
+    *harness.search.reconciled_pr.lock().unwrap() =
+        Some(node("ok", 1, "api", 1, json!({"state": "MERGED"})));
+    let (root, cx) = open(&harness, cx);
+    let before = harness.search.searches_at("");
+
+    click(cx, "merge-0");
+
+    let state = state(&root, cx);
+    cx.update(|_, cx| assert!(state.read(cx).prs.error.is_none()));
+    assert_eq!(*harness.search.merges.lock().unwrap(), ["ok"]);
+    assert_eq!(harness.search.searches_at(""), before + 1);
+}
+
+#[gpui::test]
 fn just_me_toggle_switches_lists(cx: &mut TestAppContext) {
     let harness = harness();
     reviews(&harness.search);
@@ -1013,4 +1042,17 @@ fn cmd_k_merges_the_selected_mergeable_prs(cx: &mut TestAppContext) {
         toasts(cx).last().map(String::as_str),
         Some("Could not merge: #1: merge pull request: Base branch was modified")
     );
+
+    // GitHub can apply a merge even when the mutation's response fails.
+    *harness.search.merge_error.lock().unwrap() =
+        Some("Something went wrong while executing your query");
+    *harness.search.reconciled_pr.lock().unwrap() =
+        Some(node("a", 1, "api", 4, json!({"state": "MERGED"})));
+    keys(cx, "g g");
+    keys(cx, "cmd-k");
+    cx.simulate_input("squash and merge 1");
+    cx.run_until_parked();
+    keys(cx, "enter");
+    assert_eq!(*harness.search.merges.lock().unwrap(), ["a", "b", "a", "a"]);
+    assert_eq!(toasts(cx).last().map(String::as_str), Some("Merged 1 PR"));
 }
