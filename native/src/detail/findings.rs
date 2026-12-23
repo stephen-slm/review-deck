@@ -289,8 +289,8 @@ impl PrDetail {
     fn patch_of(&self, path: &str) -> Option<&str> {
         self.files
             .value
+            .as_deref()?
             .iter()
-            .flatten()
             .find(|f| f.filename == path)
             .map(|f| f.patch.as_str())
     }

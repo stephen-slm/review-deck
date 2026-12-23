@@ -77,10 +77,6 @@ impl HttpResponse {
             None => self.status.to_string(),
         }
     }
-
-    fn body_text(&self) -> String {
-        String::from_utf8_lossy(&self.body).into_owned()
-    }
 }
 
 /// Authenticated access to GitHub. Implementations return any HTTP status as `Ok`; only
@@ -142,7 +138,9 @@ impl HttpTransport {
                 .connect_timeout(Self::CONNECT_TIMEOUT)
                 .timeout(Self::REQUEST_TIMEOUT)
         };
+        // This client sends mutations, so only explicit read-side retries are allowed.
         let http = builder()
+            .retry(reqwest::retry::never())
             .build()
             .map_err(|e| GithubError::Other(e.to_string()))?;
         let images = builder()
@@ -169,7 +167,7 @@ impl HttpTransport {
     ) -> Result<HttpResponse> {
         let mut response = request
             .send()
-            .map_err(|e| GithubError::Other(e.to_string()))?;
+            .map_err(|e| GithubError::Transport(e.to_string()))?;
         let status = response.status().as_u16();
         let headers = response
             .headers()
@@ -179,7 +177,7 @@ impl HttpTransport {
         let body = match max_bytes {
             None => response
                 .bytes()
-                .map_err(|e| GithubError::Other(e.to_string()))?
+                .map_err(|e| GithubError::Transport(e.to_string()))?
                 .to_vec(),
             Some(max) => {
                 use std::io::Read as _;
@@ -190,7 +188,7 @@ impl HttpTransport {
                 (&mut response)
                     .take(max as u64 + 1)
                     .read_to_end(&mut body)
-                    .map_err(|e| GithubError::Other(e.to_string()))?;
+                    .map_err(|e| GithubError::Transport(e.to_string()))?;
                 check_body_size(body.len() as u64, max)?;
                 body
             }
@@ -329,13 +327,7 @@ impl Client {
         query: &str,
         variables: Option<Value>,
     ) -> Result<T> {
-        let request = GraphQlRequest {
-            query: query.to_string(),
-            variables,
-        };
-        let response = self.transport.graphql(&request)?;
-        let data = parse_graphql_response(&response)?;
-        decode(data)
+        self.graphql_request(query, variables, false)
     }
 
     pub(crate) fn mutate<T: DeserializeOwned + Default>(
@@ -343,7 +335,24 @@ impl Client {
         mutation: &str,
         input: Value,
     ) -> Result<T> {
-        self.graphql(mutation, Some(serde_json::json!({ "input": input })))
+        self.graphql_request(mutation, Some(serde_json::json!({ "input": input })), true)
+    }
+
+    fn graphql_request<T: DeserializeOwned + Default>(
+        &self,
+        query: &str,
+        variables: Option<Value>,
+        write: bool,
+    ) -> Result<T> {
+        let request = GraphQlRequest {
+            query: query.to_owned(),
+            variables,
+        };
+        let response = self.transport.graphql(&request)?;
+        let data = parse_graphql_response(&response, write)?;
+        decode(data).map_err(|_| {
+            GithubError::Protocol("GitHub returned unexpected GraphQL data".into()).into()
+        })
     }
 
     pub(crate) fn retry_delay(&self) -> Duration {
@@ -370,14 +379,9 @@ pub fn is_allowed_image_url(raw: &str) -> bool {
 }
 
 /// Check the status and `errors` of a GraphQL response and return its `data`.
-fn parse_graphql_response(response: &HttpResponse) -> Result<Value> {
+fn parse_graphql_response(response: &HttpResponse, write: bool) -> Result<Value> {
     if response.status != 200 {
-        let message = format!(
-            "non-200 OK status code: {} body: {:?}",
-            response.status_line(),
-            response.body_text()
-        );
-        return Err(GithubError::from_status(response, message).into());
+        return Err(GithubError::from_api_status(response).into());
     }
 
     #[derive(serde::Deserialize)]
@@ -391,25 +395,59 @@ fn parse_graphql_response(response: &HttpResponse) -> Result<Value> {
     struct GraphQlErrorEntry {
         #[serde(default)]
         message: String,
-        #[serde(default, rename = "type")]
+        #[serde(rename = "type")]
         kind: Option<String>,
+        extensions: Option<Extensions>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Extensions {
+        code: Option<String>,
     }
 
-    let envelope: Envelope = serde_json::from_slice(&response.body)?;
-    if let Some(errors) = envelope.errors.filter(|e| !e.is_empty()) {
-        // Partial data is discarded: every Go caller ignores the result on error.
-        let messages: Vec<String> = errors.iter().map(|e| e.message.clone()).collect();
-        if errors
-            .iter()
-            .any(|e| e.kind.as_deref() == Some("RATE_LIMITED"))
+    let envelope: Envelope = serde_json::from_slice(&response.body)
+        .map_err(|_| GithubError::Protocol("GitHub returned an invalid GraphQL response".into()))?;
+    if let Some(mut errors) = envelope.errors.filter(|e| !e.is_empty()) {
+        if write
+            && envelope
+                .data
+                .as_object()
+                .is_some_and(|data| data.values().any(|value| !value.is_null()))
         {
+            // A payload with errors cannot establish that the write was rejected.
+            let reason = std::mem::take(&mut errors[0].message);
+            return Err(GithubError::Protocol(reason).into());
+        }
+        // Use the reason from the error that determined the classification.
+        let code = |entry: &GraphQlErrorEntry, kind: &str| {
+            entry.kind.as_deref() == Some(kind)
+                || entry.extensions.as_ref().and_then(|e| e.code.as_deref()) == Some(kind)
+        };
+        if let Some(rate) = errors.iter().find(|entry| code(entry, "RATE_LIMITED")) {
             return Err(GithubError::RateLimited {
                 reset_at: error::rate_limit_reset(response),
-                message: messages[0].clone(),
+                message: rate.message.clone(),
             }
             .into());
         }
-        return Err(GithubError::GraphQl(messages).into());
+        if let Some(auth) = errors.iter().find(|entry| code(entry, "UNAUTHENTICATED")) {
+            return Err(GithubError::Auth {
+                message: auth.message.clone(),
+            }
+            .into());
+        }
+        if let Some(forbidden) = errors.iter().find(|entry| code(entry, "FORBIDDEN")) {
+            return Err(GithubError::Http {
+                status: 403,
+                message: forbidden.message.clone(),
+            }
+            .into());
+        }
+        return Err(
+            GithubError::GraphQl(errors.into_iter().map(|entry| entry.message).collect()).into(),
+        );
+    }
+    if envelope.data.is_null() {
+        return Err(GithubError::Protocol("GitHub returned no GraphQL data".into()).into());
     }
     Ok(envelope.data)
 }
@@ -512,21 +550,6 @@ pub(crate) fn since(start: Instant) -> String {
     go_duration(start.elapsed())
 }
 
-/// Go's `url.QueryEscape`.
-pub(crate) fn query_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
-            }
-            b' ' => out.push('+'),
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -550,11 +573,10 @@ mod tests {
     }
 
     #[test]
-    fn truncate_query_and_escape() {
+    fn truncate_query_respects_utf8_boundaries() {
         assert_eq!(truncate_query("abc", 3), "abc");
         assert_eq!(truncate_query("abcdef", 3), "abc...");
         assert_eq!(truncate_query("aé", 2), "a...");
-        assert_eq!(query_escape("feature/a b&c"), "feature%2Fa+b%26c");
     }
 
     #[test]
@@ -588,12 +610,31 @@ mod tests {
         assert!(matches!(err.github(), Some(GithubError::Auth { .. })));
         assert_eq!(
             err.to_string(),
-            r#"non-200 OK status code: 401 Unauthorized body: "{\"message\":\"Bad credentials\"}""#
+            "GitHub API returned 401 Unauthorized: Bad credentials"
         );
 
-        fake.on_graphql_response("viewer", 502, "");
+        fake.on_graphql_response("viewer", 502, "<html>private proxy diagnostics</html>");
         let err = client.get_viewer().unwrap_err();
         assert!(err.is_transient());
+        assert_eq!(err.to_string(), "GitHub API returned 502 Bad Gateway");
+    }
+
+    #[test]
+    fn graphql_write_with_partial_data_does_not_report_a_definite_rejection() {
+        let fake = FakeTransport::new();
+        fake.on_graphql(
+            "addPullRequestReview",
+            r#"{"data":{"addPullRequestReview":{"pullRequestReview":null}},"errors":[{"message":"Could not read the submitted review"}]}"#,
+        );
+        let error = Client::with_transport(Arc::new(fake))
+            .approve_pr("PR_1", "")
+            .unwrap_err();
+        assert!(error.github().unwrap().mutation_outcome_unknown());
+        assert!(
+            error
+                .to_string()
+                .contains("Could not read the submitted review")
+        );
     }
 
     #[test]

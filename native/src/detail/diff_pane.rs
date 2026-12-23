@@ -61,6 +61,7 @@ actions!(
         DiffTop,
         DiffBottom,
         FocusTree,
+        ToggleFocusMode,
         Find,
         NextMatch,
         PreviousMatch,
@@ -93,6 +94,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("g g", DiffTop, pane),
         KeyBinding::new("shift-g", DiffBottom, pane),
         KeyBinding::new("h", FocusTree, pane),
+        KeyBinding::new("shift-f", ToggleFocusMode, pane),
         KeyBinding::new(&format!("{modifier}-f"), Find, Some(KEY_CONTEXT)),
         KeyBinding::new(&format!("{modifier}-g"), NextMatch, Some(KEY_CONTEXT)),
         KeyBinding::new(
@@ -106,15 +108,30 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// Identifies one request from a particular published diff, even when a later diff
+/// requests content for the same path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContextRequest {
+    path: Arc<str>,
+    head: Arc<str>,
+    revision: u64,
+    id: u64,
+}
+
+impl ContextRequest {
+    pub(super) fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub(super) fn head(&self) -> &str {
+        &self.head
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DiffPaneEvent {
-    /// The head-ref content of `path` is needed to show hidden lines; answer with
-    /// [`DiffPane::set_file_content`] or [`DiffPane::content_failed`].
-    ExpandContext {
-        path: String,
-        gap: usize,
-        direction: ExpandDirection,
-    },
+    /// The immutable head content is needed to show hidden lines.
+    ExpandContext(ContextRequest),
     /// Lines chosen by click or drag, for a review comment.
     LineSelected {
         path: String,
@@ -132,6 +149,7 @@ pub enum DiffPaneEvent {
     SinceLastReviewToggled(bool),
     /// `h`: move focus back to the file tree.
     FocusTree,
+    FocusModeChanged,
 }
 
 /// Where an inline block sits: below a diff line, or below the file header when the line is
@@ -222,7 +240,7 @@ struct PaneFile {
     expansion: diff_model::Expansion,
     content: Option<Arc<ContentPresentation>>,
     pending: Vec<(usize, ExpandDirection)>,
-    loading: bool,
+    request: Option<u64>,
 }
 
 impl PaneFile {
@@ -263,6 +281,7 @@ pub struct DiffPane {
     split: bool,
     wrap: bool,
     word_highlights: bool,
+    focus_mode: bool,
     rows: Vec<DiffRow>,
     sections: Vec<Section>,
     list: ListState,
@@ -283,7 +302,11 @@ pub struct DiffPane {
     preparing: bool,
     error: Option<String>,
     generation: u64,
-    expandable: bool,
+    revision: u64,
+    head: Arc<str>,
+    source_files: Arc<Vec<PrFile>>,
+    context_head: Option<Arc<str>>,
+    next_context_request: u64,
     editor_project: Option<String>,
     since_last_review: Option<bool>,
     _subscriptions: Vec<Subscription>,
@@ -304,21 +327,40 @@ fn color_theme(cx: &App) -> ColorTheme {
         .0
 }
 
-fn prepare(files: Vec<PrFile>) -> Vec<(Arc<FileDiff>, Arc<FilePresentation>)> {
-    let one = |file: PrFile| {
-        let diff = FileDiff::from_pr_file(&file);
-        let presentation = FilePresentation::new(&diff);
-        (Arc::new(diff), Arc::new(presentation))
+struct PreparedFile {
+    diff: Arc<FileDiff>,
+    presentation: Arc<FilePresentation>,
+    previous_index: Option<usize>,
+}
+
+fn file_matches_head(file: &PrFile, head: &str) -> bool {
+    file.content_head
+        .as_deref()
+        .is_none_or(|actual| actual == head)
+}
+
+fn prepare(files: &[PrFile], reused: Vec<Option<PreparedFile>>) -> Vec<PreparedFile> {
+    let one = |(file, reused): (&PrFile, Option<PreparedFile>)| {
+        reused.unwrap_or_else(|| {
+            let diff = FileDiff::from_pr_file(file);
+            let presentation = FilePresentation::new(&diff);
+            PreparedFile {
+                diff: Arc::new(diff),
+                presentation: Arc::new(presentation),
+                previous_index: None,
+            }
+        })
     };
     let workers = std::thread::available_parallelism()
         .map_or(1, usize::from)
         .min(8)
-        .min(files.len());
+        .min(reused.iter().filter(|entry| entry.is_none()).count());
+    let files = files.iter().zip(reused);
     if workers <= 1 {
-        return files.into_iter().map(one).collect();
+        return files.map(one).collect();
     }
     // Hand out files one at a time: highlighting cost follows file size, as Peeker.
-    let queue = std::sync::Mutex::new(files.into_iter().enumerate());
+    let queue = std::sync::Mutex::new(files.enumerate());
     let mut prepared: Vec<_> = std::thread::scope(|scope| {
         let tasks: Vec<_> = (0..workers)
             .map(|_| {
@@ -375,6 +417,7 @@ impl DiffPane {
             // DiffView.tsx wraps long lines; the toolbar switches to horizontal scrolling.
             wrap: true,
             word_highlights: true,
+            focus_mode: false,
             rows: Vec::new(),
             sections: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(400.)),
@@ -395,7 +438,11 @@ impl DiffPane {
             preparing: false,
             error: None,
             generation: 0,
-            expandable: false,
+            revision: 0,
+            head: Arc::from(""),
+            source_files: Arc::default(),
+            context_head: None,
+            next_context_request: 0,
             editor_project: None,
             since_last_review: None,
             _subscriptions: subscriptions,
@@ -404,23 +451,53 @@ impl DiffPane {
 
     // ---- Data ---------------------------------------------------------------------------
 
-    /// Replaces the files. Parsing and highlighting run off the main thread; expanded and
-    /// viewed state carry over by path, as DiffView.tsx's lifted `expandedFiles`.
-    pub fn set_files(&mut self, files: Vec<PrFile>, cx: &mut Context<Self>) {
+    /// Replaces the files, reusing parsed and highlighted data for unchanged patches.
+    pub(super) fn set_files(
+        &mut self,
+        head: Arc<str>,
+        files: Arc<Vec<PrFile>>,
+        cx: &mut Context<Self>,
+    ) {
         self.generation += 1;
         let generation = self.generation;
         self.preparing = true;
         self.loading = false;
         self.error = None;
+        let previous: HashMap<_, _> = self
+            .source_files
+            .iter()
+            .enumerate()
+            .map(|(index, file)| (file.filename.as_str(), (index, file)))
+            .collect();
+        let reused = files
+            .iter()
+            .map(|file| {
+                let &(index, old) = previous.get(file.filename.as_str())?;
+                // The patch presentation doesn't depend on its commit provenance.
+                (old.status == file.status
+                    && old.previous_filename == file.previous_filename
+                    && old.additions == file.additions
+                    && old.deletions == file.deletions
+                    && old.patch == file.patch)
+                    .then(|| PreparedFile {
+                        diff: self.files[index].diff.clone(),
+                        presentation: self.files[index].presentation.clone(),
+                        previous_index: Some(index),
+                    })
+            })
+            .collect();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let prepared = cx
+            let (files, prepared) = cx
                 .background_executor()
-                .spawn(async move { prepare(files) })
+                .spawn(async move {
+                    let prepared = prepare(&files, reused);
+                    (files, prepared)
+                })
                 .await;
             this.update(cx, |this, cx| {
                 if this.generation == generation {
-                    this.install(prepared, cx);
+                    this.install(head, files, prepared, cx);
                 }
             })
             .ok();
@@ -430,24 +507,50 @@ impl DiffPane {
 
     fn install(
         &mut self,
-        prepared: Vec<(Arc<FileDiff>, Arc<FilePresentation>)>,
+        head: Arc<str>,
+        files: Arc<Vec<PrFile>>,
+        prepared: Vec<PreparedFile>,
         cx: &mut Context<Self>,
     ) {
         let selected = self
             .selected
             .and_then(|index| self.files.get(index))
             .map(|file| file.diff.path.clone());
+        let mut keep_selection = false;
+        let same_head = head == self.head;
         self.files = prepared
             .into_iter()
-            .map(|(diff, presentation)| PaneFile {
-                diff,
-                presentation,
-                expansion: Default::default(),
-                content: None,
-                pending: Vec::new(),
-                loading: false,
+            .zip(files.iter())
+            .map(|(file, source)| {
+                let (expansion, content) = if let Some(index) = file.previous_index
+                    && same_head
+                    && file_matches_head(source, &head)
+                {
+                    let previous = &mut self.files[index];
+                    keep_selection |= self
+                        .selection
+                        .as_ref()
+                        .is_some_and(|selection| selection.path == file.diff.path);
+                    (
+                        std::mem::take(&mut previous.expansion),
+                        previous.content.take(),
+                    )
+                } else {
+                    (Default::default(), None)
+                };
+                PaneFile {
+                    diff: file.diff,
+                    presentation: file.presentation,
+                    expansion,
+                    content,
+                    pending: Vec::new(),
+                    request: None,
+                }
             })
             .collect();
+        self.head = head;
+        self.revision = self.generation;
+        self.source_files = files;
         let viewed = self.viewed_store.viewed();
         // Fold viewed files on the first load, and later only files marked viewed elsewhere
         // since then: a viewed file the reviewer reopened stays open across refreshes.
@@ -472,7 +575,9 @@ impl DiffPane {
         self.selected = selected
             .and_then(|path| self.index_of(&path))
             .or((!self.files.is_empty()).then_some(0));
-        self.selection = None;
+        if !keep_selection {
+            self.selection = None;
+        }
         self.drag = None;
         self.preparing = false;
         self.list.reset(0);
@@ -511,6 +616,8 @@ impl DiffPane {
         self.drag = None;
         self.selected = None;
         self.files.clear();
+        self.source_files = Arc::default();
+        self.context_head = None;
         self.preparing = false;
         self.list.reset(0);
         self.rows.clear();
@@ -527,10 +634,24 @@ impl DiffPane {
         cx.notify();
     }
 
-    /// Whether head content can be fetched; DiffView.tsx needs owner, repo and head ref.
-    pub fn set_expandable(&mut self, expandable: bool, cx: &mut Context<Self>) {
-        self.expandable = expandable;
-        cx.notify();
+    /// Expansion is available only when the PR's fetched head matches the published diff.
+    pub(super) fn set_context_head(&mut self, head: Option<Arc<str>>, cx: &mut Context<Self>) {
+        if self.context_head == head {
+            return;
+        }
+        self.context_head = head;
+        let mut cleared = false;
+        for file in &mut self.files {
+            if file.request.take().is_some() {
+                file.pending.clear();
+                cleared = true;
+            }
+        }
+        if cleared {
+            self.rebuild(cx);
+        } else {
+            cx.notify();
+        }
     }
 
     /// The JetBrains project name; `None` hides "Open in GoLand" as an unset
@@ -546,45 +667,68 @@ impl DiffPane {
         cx.notify();
     }
 
-    /// Head-ref content for `path`, answering [`DiffPaneEvent::ExpandContext`].
-    ///
-    /// The file is looked up again when the content is ready: a refresh in between may have
-    /// replaced or reordered the files, and only a file still waiting for content takes it.
-    pub fn set_file_content(&mut self, path: &str, text: &str, cx: &mut Context<Self>) {
-        let lines = diff_model::content_lines(text);
-        let path = path.to_owned();
+    fn content_index(&self, request: &ContextRequest) -> Option<usize> {
+        if self.revision != request.revision
+            || self.head != request.head
+            || self.context_head.as_ref() != Some(&request.head)
+        {
+            return None;
+        }
+        self.index_of(&request.path)
+            .filter(|&index| self.files[index].request == Some(request.id))
+    }
+
+    pub(super) fn expects_content(&self, request: &ContextRequest) -> bool {
+        self.content_index(request).is_some()
+    }
+
+    /// Check the request both before and after the background presentation pass.
+    pub(super) fn set_file_content(
+        &mut self,
+        request: ContextRequest,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.expects_content(&request) {
+            return;
+        }
         cx.spawn(async move |this, cx| {
-            let lookup = path.clone();
-            let content = cx
-                .background_executor()
-                .spawn(async move { ContentPresentation::new(&path, &lines) })
-                .await;
-            this.update(cx, |this, cx| {
-                let Some(index) = this
-                    .index_of(&lookup)
-                    .filter(|&index| this.files[index].loading)
-                else {
-                    return;
-                };
-                let file = &mut this.files[index];
-                file.content = Some(Arc::new(content));
-                file.loading = false;
-                for (gap, direction) in std::mem::take(&mut file.pending) {
-                    if let Some(bounds) = diff_model::gap(&file.diff.hunks, gap, file.total_lines())
-                    {
-                        file.expansion.expand(bounds, gap, direction);
-                    }
-                }
-                this.rebuild(cx);
-            })
-            .ok();
+            let path = request.path.clone();
+            let content =
+                cx.background_executor()
+                    .spawn(async move {
+                        ContentPresentation::new(&path, &diff_model::content_lines(&text))
+                    })
+                    .await;
+            this.update(cx, |this, cx| this.apply_content(&request, content, cx))
+                .ok();
         })
         .detach();
     }
 
-    pub fn content_failed(&mut self, path: &str, cx: &mut Context<Self>) {
-        if let Some(index) = self.index_of(path) {
-            self.files[index].loading = false;
+    fn apply_content(
+        &mut self,
+        request: &ContextRequest,
+        content: ContentPresentation,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.content_index(request) else {
+            return;
+        };
+        let file = &mut self.files[index];
+        file.content = Some(Arc::new(content));
+        file.request = None;
+        for (gap, direction) in std::mem::take(&mut file.pending) {
+            if let Some(bounds) = diff_model::gap(&file.diff.hunks, gap, file.total_lines()) {
+                file.expansion.expand(bounds, gap, direction);
+            }
+        }
+        self.rebuild(cx);
+    }
+
+    pub(super) fn content_failed(&mut self, request: &ContextRequest, cx: &mut Context<Self>) {
+        if let Some(index) = self.content_index(request) {
+            self.files[index].request = None;
             self.files[index].pending.clear();
             self.rebuild(cx);
         }
@@ -980,20 +1124,25 @@ impl DiffPane {
             }
         } else {
             file.pending.push((gap, direction));
-            if !file.loading {
-                file.loading = true;
-                cx.emit(DiffPaneEvent::ExpandContext {
-                    path: file.diff.path.clone(),
-                    gap,
-                    direction,
-                });
+            if file.request.is_none() {
+                self.next_context_request += 1;
+                let id = self.next_context_request;
+                file.request = Some(id);
+                cx.emit(DiffPaneEvent::ExpandContext(ContextRequest {
+                    path: Arc::from(file.diff.path.as_str()),
+                    head: self.head.clone(),
+                    revision: self.revision,
+                    id,
+                }));
             }
         }
         self.rebuild(cx);
     }
 
     fn can_expand(&self, file: usize) -> bool {
-        self.expandable && self.files[file].diff.status != FileStatus::Removed
+        self.context_head.as_ref() == Some(&self.head)
+            && self.files[file].diff.status != FileStatus::Removed
+            && file_matches_head(&self.source_files[file], &self.head)
     }
 
     // ---- Line selection -----------------------------------------------------------------
@@ -1142,13 +1291,13 @@ impl DiffPane {
                     file: index,
                     hunk,
                     gap,
-                    loading: file.loading,
+                    loading: file.request.is_some(),
                 }),
                 Item::Trailing { gap, remaining } => rows.push(DiffRow::Trailing {
                     file: index,
                     gap,
                     remaining,
-                    loading: file.loading,
+                    loading: file.request.is_some(),
                 }),
                 Item::Context { old, new } => rows.push(DiffRow::Code {
                     file: index,
@@ -2083,6 +2232,23 @@ impl DiffPane {
         cell.into_any_element()
     }
 
+    pub fn focus_mode(&self) -> bool {
+        self.focus_mode
+    }
+
+    pub(super) fn set_focus_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.focus_mode != enabled {
+            self.focus_mode = enabled;
+            cx.emit(DiffPaneEvent::FocusModeChanged);
+            cx.notify();
+        }
+    }
+
+    fn toggle_focus_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_focus_mode(!self.focus_mode, cx);
+        self.focus.focus(window);
+    }
+
     fn render_toolbar(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let totals = self
             .files
@@ -2124,6 +2290,22 @@ impl DiffPane {
                             .text_color(p.deleted)
                             .child(format!("−{}", totals.removed)),
                     ),
+            )
+            .child(
+                Button::new("diff-focus-mode")
+                    .debug_selector(|| "diff-focus-mode".into())
+                    .small()
+                    .ghost()
+                    .label("Focus")
+                    .selected(self.focus_mode)
+                    .tooltip(if self.focus_mode {
+                        "Restore file tree and details (Shift+F)"
+                    } else {
+                        "Hide file tree and details (Shift+F)"
+                    })
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.toggle_focus_mode(window, cx)
+                    })),
             )
             .child(div().flex_1())
             .when_some(self.since_last_review, |bar, active| {
@@ -2455,6 +2637,9 @@ impl Render for DiffPane {
             .on_action(cx.listener(|this, _: &DiffTop, _, cx| this.scroll_to_edge(false, cx)))
             .on_action(cx.listener(|this, _: &DiffBottom, _, cx| this.scroll_to_edge(true, cx)))
             .on_action(cx.listener(|_, _: &FocusTree, _, cx| cx.emit(DiffPaneEvent::FocusTree)))
+            .on_action(cx.listener(|this, _: &ToggleFocusMode, window, cx| {
+                this.toggle_focus_mode(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &Find, window, cx| this.open_search(window, cx)))
             .on_action(cx.listener(|this, _: &NextMatch, _, cx| this.move_match(false, cx)))
             .on_action(cx.listener(|this, _: &PreviousMatch, _, cx| this.move_match(true, cx)))
@@ -2576,6 +2761,27 @@ mod tests {
         ]
     }
 
+    fn install_test_files(pane: &mut DiffPane, files: Vec<PrFile>, cx: &mut Context<DiffPane>) {
+        pane.set_files("head1".into(), Arc::new(files), cx);
+    }
+
+    fn context_events(
+        pane: &Entity<DiffPane>,
+        cx: &mut VisualTestContext,
+    ) -> Rc<std::cell::RefCell<Vec<ContextRequest>>> {
+        let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = events.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(pane, move |_, event: &DiffPaneEvent, _| {
+                if let DiffPaneEvent::ExpandContext(request) = event {
+                    sink.borrow_mut().push(request.clone());
+                }
+            })
+            .detach()
+        });
+        events
+    }
+
     fn open(cx: &mut TestAppContext) -> (Entity<DiffPane>, &mut VisualTestContext) {
         open_with(cx, Arc::new(MemoryViewedStore::default()))
     }
@@ -2593,7 +2799,7 @@ mod tests {
             gpui_component::Root::new(pane, window, cx)
         });
         let pane = slot.borrow().clone().unwrap();
-        pane.update(cx, |pane, cx| pane.set_files(sample(), cx));
+        pane.update(cx, |pane, cx| install_test_files(pane, sample(), cx));
         cx.run_until_parked();
         (pane, cx)
     }
@@ -2717,7 +2923,8 @@ mod tests {
         };
         let long = format!("{}{}{}", hunk(1), hunk(100), hunk(200));
         pane.update(cx, |pane, cx| {
-            pane.set_files(
+            install_test_files(
+                pane,
                 vec![pr_file("src/a.rs", &long), pr_file("src/b.rs", &long)],
                 cx,
             )
@@ -2775,32 +2982,20 @@ mod tests {
     #[gpui::test]
     fn expanding_context_asks_for_content_then_reveals_lines(cx: &mut TestAppContext) {
         let (pane, cx) = open(cx);
-        let events = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let sink = events.clone();
-        cx.update(|_, cx| {
-            cx.subscribe(&pane, move |_, event: &DiffPaneEvent, _| {
-                sink.borrow_mut().push(event.clone())
-            })
-            .detach()
+        let events = context_events(&pane, cx);
+        pane.update(cx, |pane, cx| {
+            pane.set_context_head(Some("head1".into()), cx)
         });
-        pane.update(cx, |pane, cx| pane.set_expandable(true, cx));
         cx.run_until_parked();
         let button = cx
             .debug_bounds("expand-up-0-1")
             .expect("a 47-line gap has steps");
         cx.simulate_click(button.center(), gpui::Modifiers::none());
-        assert_eq!(
-            events.borrow().as_slice(),
-            [DiffPaneEvent::ExpandContext {
-                path: "src/a.rs".into(),
-                gap: 1,
-                direction: ExpandDirection::Up
-            }]
-        );
+        assert_eq!(events.borrow().len(), 1);
+        let request = events.borrow()[0].clone();
+        assert_eq!(request.path(), "src/a.rs");
         let content: String = (1..=80).map(|n| format!("line {n}\n")).collect();
-        pane.update(cx, |pane, cx| {
-            pane.set_file_content("src/a.rs", &content, cx)
-        });
+        pane.update(cx, |pane, cx| pane.set_file_content(request, content, cx));
         cx.run_until_parked();
         pane.read_with(cx, |pane, _| {
             assert_eq!(pane.files[0].expansion.revealed(1), (20, 0));
@@ -2829,6 +3024,23 @@ mod tests {
                 1,
                 "the revealed gap merged the two hunks"
             );
+        });
+
+        // Refresh a different file and reorder the inputs without changing this head.
+        click_line(cx, "code-0-new-11", gpui::Modifiers::none());
+        let selection = pane.read_with(cx, |pane, _| pane.selection().unwrap().clone());
+        pane.update(cx, |pane, cx| {
+            let mut files = sample();
+            files[1].patch = "@@ -1 +1 @@\n-before\n+changed\n".into();
+            files.reverse();
+            install_test_files(pane, files, cx);
+        });
+        cx.run_until_parked();
+        pane.read_with(cx, |pane, _| {
+            let index = pane.index_of("src/a.rs").unwrap();
+            assert_eq!(pane.selected_path(), Some("src/a.rs"));
+            assert_eq!(pane.selection(), Some(&selection));
+            assert!(pane.line_row(index, Side::New, 59).is_some());
         });
     }
 
@@ -2925,32 +3137,57 @@ mod tests {
     }
 
     #[gpui::test]
-    fn content_arriving_after_a_refresh_is_ignored(cx: &mut TestAppContext) {
+    fn stale_context_cannot_complete_a_new_same_path_request(cx: &mut TestAppContext) {
         let (pane, cx) = open(cx);
-        pane.update(cx, |pane, cx| pane.set_expandable(true, cx));
-        cx.run_until_parked();
+        let events = context_events(&pane, cx);
         pane.update(cx, |pane, cx| {
-            pane.expand_context(0, 1, ExpandDirection::Up, cx)
+            pane.set_context_head(Some("head1".into()), cx);
+            pane.expand_context(0, 1, ExpandDirection::Up, cx);
         });
-        pane.read_with(cx, |pane, _| assert!(pane.files[0].loading));
-        // The refresh reorders the files while the fetch is in flight.
+        let old = events.borrow_mut().pop().unwrap();
+        let old_text: String = (1..=80).map(|n| format!("old {n}\n")).collect();
+        let delayed = ContentPresentation::new(old.path(), &diff_model::content_lines(&old_text));
+
+        // The new head reorders the same patches while the old expansion is in flight.
         let mut reordered = sample();
         reordered.reverse();
-        let content: String = (1..=80).map(|n| format!("line {n}\n")).collect();
         pane.update(cx, |pane, cx| {
-            pane.set_files(reordered, cx);
-            pane.set_file_content("src/a.rs", &content, cx);
+            pane.set_context_head(Some("head2".into()), cx);
+            pane.expand_context(0, 1, ExpandDirection::All, cx);
+            pane.set_files("head2".into(), Arc::new(reordered), cx);
+        });
+        cx.run_until_parked();
+        assert!(
+            events.borrow().is_empty(),
+            "the old diff cannot ask for head2"
+        );
+        pane.update(cx, |pane, cx| {
+            pane.expand_context(1, 1, ExpandDirection::Up, cx);
+        });
+        let new = events.borrow_mut().pop().unwrap();
+        assert_eq!(old.path(), new.path());
+
+        // Deliver an old fetch success, an old fetch failure, and an old
+        // background presentation after the new request has started.
+        pane.update(cx, |pane, cx| {
+            pane.set_file_content(old.clone(), old_text, cx);
+            pane.content_failed(&old, cx);
+            pane.apply_content(&old, delayed, cx);
         });
         cx.run_until_parked();
         pane.read_with(cx, |pane, _| {
-            let a = &pane.files[pane.index_of("src/a.rs").unwrap()];
-            assert_eq!(pane.files[0].diff.path, "src/b.rs");
-            assert!(!a.loading && a.content.is_none() && a.expansion.is_empty());
+            assert!(pane.expects_content(&new));
+            assert!(pane.line_row(1, Side::New, 13).is_none());
         });
-        // Content for a file that never asked is ignored too.
-        pane.update(cx, |pane, cx| pane.set_file_content("src/b.rs", "x\n", cx));
+
+        let new_text: String = (1..=80).map(|n| format!("new {n}\n")).collect();
+        pane.update(cx, |pane, cx| pane.set_file_content(new, new_text, cx));
         cx.run_until_parked();
-        pane.read_with(cx, |pane, _| assert!(pane.files[0].content.is_none()));
+        pane.read_with(cx, |pane, _| {
+            let line = &pane.files[1].content.as_ref().unwrap().lines[12];
+            assert_eq!(line.text.as_str(), "new 13");
+            assert!(pane.line_row(1, Side::New, 13).is_some());
+        });
     }
 
     #[gpui::test]
@@ -2963,12 +3200,12 @@ mod tests {
         });
         // The reviewer reopens a viewed file; a refresh keeps it open.
         pane.update(cx, |pane, cx| pane.toggle_file("src/a.rs", cx));
-        pane.update(cx, |pane, cx| pane.set_files(sample(), cx));
+        pane.update(cx, |pane, cx| install_test_files(pane, sample(), cx));
         cx.run_until_parked();
         pane.read_with(cx, |pane, _| assert!(pane.is_expanded("src/a.rs")));
         // A file marked viewed elsewhere since the last load folds on the next.
         store.set_viewed("src/b.rs", true);
-        pane.update(cx, |pane, cx| pane.set_files(sample(), cx));
+        pane.update(cx, |pane, cx| install_test_files(pane, sample(), cx));
         cx.run_until_parked();
         pane.read_with(cx, |pane, _| {
             assert!(pane.is_expanded("src/a.rs"));
@@ -2977,7 +3214,7 @@ mod tests {
         // Another pull request starts over: auto-expand, and its own viewed marks fold.
         pane.update(cx, |pane, cx| {
             pane.reset_for_pr(Arc::new(MemoryViewedStore::with(["src/a.rs"])), cx);
-            pane.set_files(sample(), cx);
+            install_test_files(pane, sample(), cx);
         });
         cx.run_until_parked();
         pane.read_with(cx, |pane, _| {
@@ -3056,7 +3293,8 @@ mod tests {
         let (pane, cx) = open(cx);
         pane.update(cx, |pane, cx| {
             pane.reset_for_pr(Arc::new(MemoryViewedStore::default()), cx);
-            pane.set_files(
+            install_test_files(
+                pane,
                 vec![pr_file(
                     "x.json",
                     "@@ -1,2 +1,2 @@\n {\n-}\n\\ No newline at end of file\n+} \n\\ No newline at end of file",

@@ -1,8 +1,9 @@
 CARGO ?= cargo
 NATIVE_PKG := review-deck-native
 NATIVE_APP := target/release/bundle/Review Deck.app
+VISUAL_SMOKE_DIR ?= target/visual-smoke
 
-.PHONY: build run test lint bundle install
+.PHONY: build run test lint bundle install visual-smoke
 
 ## Build the native app in release mode.
 build:
@@ -11,6 +12,10 @@ build:
 ## Run the native app from source (unbundled; notifications fall back to osascript).
 run:
 	$(CARGO) run -p $(NATIVE_PKG)
+
+## Capture isolated native fixture PNGs in $(VISUAL_SMOKE_DIR) (macOS).
+visual-smoke:
+	$(CARGO) run -p $(NATIVE_PKG) --features visual-smoke --bin review-deck-visual-smoke -- "$(VISUAL_SMOKE_DIR)"
 
 ## Run every workspace test.
 test:

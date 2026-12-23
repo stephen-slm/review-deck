@@ -14,7 +14,7 @@ use review_deck_core::github::models::{CheckRun, PrCommit, PullRequest};
 use review_deck_core::services::format::time_ago;
 
 use super::assign::{section_card, section_title};
-use super::header::{icon, kbd, user_avatar};
+use super::header::{ActionControl, action_contents, icon, kbd, user_avatar};
 use super::view::{
     Overlay, PrDetail, Section, latest_reviews, merge_blocker, pending_requests, viewer_approved,
 };
@@ -129,7 +129,7 @@ fn action_button(
     label: impl Into<SharedString>,
     shortcut: Option<&'static str>,
     (border, text): (Hsla, Hsla),
-    disabled: bool,
+    state: ActionControl,
     p: Palette,
 ) -> Stateful<Div> {
     div()
@@ -139,7 +139,6 @@ fn action_button(
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(6.))
         .rounded_md()
         .border_1()
         .border_color(border)
@@ -148,17 +147,20 @@ fn action_button(
         .text_size(px(TEXT_SM))
         .font_weight(FontWeight::MEDIUM)
         .text_color(text)
-        .map(|el| {
-            if disabled {
-                el.opacity(0.4)
-            } else {
-                el.cursor_pointer()
-                    .hover(move |s| s.bg(border.opacity(0.2)))
-            }
+        .when(state == ActionControl::Disabled, |el| el.opacity(0.4))
+        .when(state == ActionControl::Enabled, |el| {
+            el.cursor_pointer()
+                .hover(move |s| s.bg(border.opacity(0.2)))
         })
-        .child(icon(glyph, 16.))
-        .child(label.into())
-        .when_some(shortcut, |el, key| el.child(kbd(key, text, p)))
+        .child(action_contents(
+            glyph,
+            16.,
+            label,
+            shortcut,
+            text,
+            p,
+            state == ActionControl::Busy,
+        ))
 }
 
 /// A filled status block ("Approved", "In merge queue").
@@ -348,14 +350,10 @@ impl PrDetail {
                     action_button(
                         "detail-approve",
                         IconName::ThumbsUp.path(),
-                        if a.approving {
-                            "Approving..."
-                        } else {
-                            "Approve"
-                        },
-                        (!a.approving).then_some("A"),
+                        "Approve",
+                        Some("A"),
                         Tone::Green.colors(dark),
-                        disabled,
+                        ActionControl::new(own, a.approving),
                         p,
                     )
                     .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
@@ -368,6 +366,7 @@ impl PrDetail {
         };
 
         let request_open = self.overlay == Some(Overlay::RequestChanges);
+        let request_busy = a.requesting_changes && !request_open;
         let request = div()
             .flex()
             .flex_col()
@@ -376,14 +375,10 @@ impl PrDetail {
                 action_button(
                     "detail-request-changes",
                     IconName::CircleX.path(),
-                    if a.requesting_changes {
-                        "Submitting..."
-                    } else {
-                        "Request Changes"
-                    },
+                    "Request Changes",
                     (!request_open).then_some("d"),
                     Tone::Red.colors(dark),
-                    own,
+                    ActionControl::new(own, request_busy),
                     p,
                 )
                 .tooltip(move |window, cx| {
@@ -394,7 +389,7 @@ impl PrDetail {
                     })
                     .build(window, cx)
                 })
-                .when(!own, |el| {
+                .when(!own && !request_busy, |el| {
                     el.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.click_overlay_trigger(Overlay::RequestChanges, window, cx)
                     }))
@@ -413,14 +408,10 @@ impl PrDetail {
                     action_button(
                         "detail-ready",
                         AppIcon::Circle.path(),
-                        if a.marking_ready {
-                            "Marking ready..."
-                        } else {
-                            "Ready for Review"
-                        },
+                        "Ready for Review",
                         None,
                         Tone::Blue.colors(dark),
-                        a.marking_ready,
+                        ActionControl::new(false, a.marking_ready),
                         p,
                     )
                     .tooltip(|window, cx| {
@@ -460,7 +451,6 @@ impl PrDetail {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .gap(px(6.))
                         .w_full()
                         .py(px(7.))
                         .rounded_md()
@@ -469,31 +459,28 @@ impl PrDetail {
                         .text_size(px(TEXT_SM))
                         .font_weight(FontWeight::MEDIUM)
                         .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
-                        .map(|el| {
-                            if disabled {
-                                el.opacity(0.4)
-                            } else {
-                                el.cursor_pointer().hover(|s| s.bg(c(0x15803d))).on_click(
-                                    cx.listener(|this, _: &ClickEvent, _, cx| this.merge(cx)),
-                                )
-                            }
+                        .when(disabled && !a.merging, |el| el.opacity(0.4))
+                        .when(!disabled, |el| {
+                            el.cursor_pointer()
+                                .hover(|s| s.bg(c(0x15803d)))
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.merge(cx)))
                         })
-                        .child(icon(AppIcon::GitMerge.path(), 16.))
-                        .child(if a.merging {
-                            "Merging..."
-                        } else {
-                            "Squash and merge"
-                        })
-                        .when(!a.merging, |el| el.child(kbd("m", c(0xffffff), p))),
+                        .child(action_contents(
+                            AppIcon::GitMerge.path(),
+                            16.,
+                            "Squash and merge",
+                            Some("m"),
+                            c(0xffffff),
+                            p,
+                            a.merging,
+                        )),
                 )
                 .children(inline_error("detail-merge-error", &a.merge_error, p))
                 .into_any_element()
         };
 
         let close = (pr.state == "OPEN").then(|| {
-            let label = if a.closing {
-                "Closing..."
-            } else if a.close_armed {
+            let label = if a.close_armed {
                 "Click again to close"
             } else {
                 "Close pull request"
@@ -513,7 +500,7 @@ impl PrDetail {
                         } else {
                             (p.border, p.muted)
                         },
-                        a.closing,
+                        ActionControl::new(false, a.closing),
                         p,
                     )
                     .tooltip(|window, cx| {
@@ -968,24 +955,23 @@ impl PrDetail {
                                     .text_color(c(0xffffff))
                                     .text_size(px(TEXT_XS))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .map(|el| {
-                                        if disabled {
-                                            el.opacity(0.4)
-                                        } else {
-                                            el.cursor_pointer()
-                                                .hover(|s| s.bg(c(0xb91c1c)))
-                                                .on_click(cx.listener(
-                                                    |this, _: &ClickEvent, window, cx| {
-                                                        this.submit_request_changes(window, cx)
-                                                    },
-                                                ))
-                                        }
+                                    .when(empty && !a.requesting_changes, |el| el.opacity(0.4))
+                                    .when(!disabled, |el| {
+                                        el.cursor_pointer().hover(|s| s.bg(c(0xb91c1c))).on_click(
+                                            cx.listener(|this, _: &ClickEvent, window, cx| {
+                                                this.submit_request_changes(window, cx)
+                                            }),
+                                        )
                                     })
-                                    .child(if a.requesting_changes {
-                                        "Submitting..."
-                                    } else {
-                                        "Submit Review"
-                                    }),
+                                    .child(action_contents(
+                                        AppIcon::Send.path(),
+                                        12.,
+                                        "Submit Review",
+                                        None,
+                                        c(0xffffff),
+                                        p,
+                                        a.requesting_changes,
+                                    )),
                             ),
                     ),
             )

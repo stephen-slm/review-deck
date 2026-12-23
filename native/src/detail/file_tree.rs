@@ -315,7 +315,7 @@ impl FileTree {
         let subscriptions = vec![cx.subscribe(&filter_input, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 this.filter = Filter::new(&input.read(cx).value());
-                this.refresh();
+                this.refresh(None);
                 cx.notify();
             }
         })];
@@ -339,9 +339,8 @@ impl FileTree {
     }
 
     pub fn set_files(&mut self, files: Vec<TreeFile>, cx: &mut Context<Self>) {
-        self.files = files;
         self.fit.set(None);
-        self.refresh();
+        self.refresh(Some(files));
         self.refresh_viewed_directories();
         cx.notify();
     }
@@ -386,14 +385,17 @@ impl FileTree {
     pub fn reveal(&mut self, path: &str, cx: &mut Context<Self>) {
         self.selected = Some(path.to_owned());
         let before = self.collapsed.len();
-        self.collapsed
-            .retain(|directory| !path.starts_with(&format!("{directory}/")));
+        self.collapsed.retain(|directory| {
+            !path
+                .strip_prefix(directory.as_str())
+                .is_some_and(|suffix| suffix.starts_with('/'))
+        });
         if self.collapsed.len() != before {
-            self.refresh();
+            self.refresh(None);
         }
         self.cursor = self.file_row(path);
         if let Some(row) = self.cursor {
-            self.scroll.scroll_to_item(row, ScrollStrategy::Center);
+            self.reveal_row(row);
         }
         cx.notify();
     }
@@ -473,38 +475,57 @@ impl FileTree {
         )
     }
 
-    fn refresh(&mut self) {
-        let cursor = self.cursor.and_then(|row| self.rows.get(row)).cloned();
-        (self.totals, self.rows) = tree_rows(&self.files, &self.collapsed, &self.filter);
-        self.cursor = self
-            .rows
+    fn refresh(&mut self, replacement: Option<Vec<TreeFile>>) {
+        let cursor = self.cursor.and_then(|row| self.rows.get(row));
+        let files = replacement.as_deref().unwrap_or(&self.files);
+        let (totals, rows) = tree_rows(files, &self.collapsed, &self.filter);
+        self.cursor = rows
             .iter()
-            .position(|row| match (&cursor, row) {
+            .position(|row| match (cursor, row) {
                 (Some(TreeRow::Directory { path: a, .. }), TreeRow::Directory { path: b, .. }) => {
                     a == b
                 }
-                (Some(TreeRow::File { index: a, .. }), TreeRow::File { index: b, .. }) => a == b,
+                (Some(TreeRow::File { index: a, .. }), TreeRow::File { index: b, .. }) => {
+                    self.files[*a].path == files[*b].path
+                }
                 (None, TreeRow::File { index, .. }) => {
-                    self.selected.as_deref() == Some(self.files[*index].path.as_str())
+                    self.selected.as_deref() == Some(files[*index].path.as_str())
                 }
                 _ => false,
             })
-            .or_else(|| (!self.rows.is_empty() && cursor.is_some()).then_some(0));
-        let depths: Vec<_> = self.rows.iter().map(TreeRow::depth).collect();
+            .or_else(|| (!rows.is_empty() && cursor.is_some()).then_some(0));
+        if let Some(files) = replacement {
+            self.files = files;
+        }
+        let depths: Vec<_> = rows.iter().map(TreeRow::depth).collect();
         self.guides = tree_guides(&depths);
+        self.totals = totals;
+        self.rows = rows;
+    }
+
+    fn reveal_row(&self, row: usize) {
+        // Non-strict scrolling leaves fully visible rows alone. Offscreen rows go
+        // to the nearest edge instead of jumping to the middle of the viewport.
+        let top = -self.scroll.0.borrow().base_handle.offset().y;
+        let strategy = if px(row as f32 * ROW_HEIGHT) < top {
+            ScrollStrategy::Top
+        } else {
+            ScrollStrategy::Bottom
+        };
+        self.scroll.scroll_to_item(row, strategy);
     }
 
     fn toggle_directory(&mut self, path: &str, cx: &mut Context<Self>) {
         if !self.collapsed.remove(path) {
             self.collapsed.insert(path.to_owned());
         }
-        self.refresh();
+        self.refresh(None);
         cx.notify();
     }
 
     fn choose(&mut self, row: usize, open: bool, cx: &mut Context<Self>) {
         self.cursor = Some(row);
-        self.scroll.scroll_to_item(row, ScrollStrategy::Center);
+        self.reveal_row(row);
         match self.rows.get(row).cloned() {
             Some(TreeRow::File { index, .. }) => {
                 let path = self.files[index].path.clone();
@@ -575,7 +596,7 @@ impl FileTree {
             |candidate| matches!(candidate, TreeRow::Directory { depth, .. } if *depth < row.depth()),
         ) {
             self.cursor = Some(parent);
-            self.scroll.scroll_to_item(parent, ScrollStrategy::Center);
+            self.reveal_row(parent);
             cx.notify();
         }
     }
@@ -1133,6 +1154,56 @@ mod tests {
         tree.read_with(cx, |tree, _| {
             assert_eq!(tree.selected(), Some("pkg/venue/risk.rs"))
         });
+    }
+
+    #[gpui::test]
+    fn enter_opens_the_same_file_after_a_reorder(cx: &mut TestAppContext) {
+        let (tree, cx) = open(cx);
+        let opened = Rc::new(RefCell::new(None));
+        let sink = opened.clone();
+        cx.update(|window, cx| {
+            tree.read(cx).focus.focus(window);
+            cx.subscribe(&tree, move |_, event: &FileTreeEvent, _| {
+                if let FileTreeEvent::Opened(path) = event {
+                    *sink.borrow_mut() = Some(path.clone());
+                }
+            })
+            .detach();
+        });
+        cx.simulate_keystrokes("j j j");
+        tree.update(cx, |tree, cx| {
+            let mut reordered = files();
+            reordered.reverse();
+            tree.set_files(reordered, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        assert_eq!(opened.borrow().as_deref(), Some("pkg/models/health.rs"));
+    }
+
+    #[gpui::test]
+    fn reveal_keeps_visible_files_still_and_scrolls_to_the_near_edge(cx: &mut TestAppContext) {
+        let (tree, cx) = open(cx);
+        tree.update(cx, |tree, cx| {
+            tree.set_files(
+                (0..100)
+                    .map(|row| file(&format!("file-{row:02}.rs")))
+                    .collect(),
+                cx,
+            );
+            tree.scroll.scroll_to_item_strict(40, ScrollStrategy::Top);
+        });
+        cx.run_until_parked();
+        let visible = cx.debug_bounds("tree-file-43").expect("row is visible");
+        tree.update(cx, |tree, cx| tree.reveal("file-43.rs", cx));
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("tree-file-43"), Some(visible));
+
+        tree.update(cx, |tree, cx| tree.reveal("file-75.rs", cx));
+        cx.run_until_parked();
+        let row = cx.debug_bounds("tree-file-75").expect("row was revealed");
+        let viewport = cx.debug_bounds("file-tree").unwrap();
+        assert!((viewport.bottom() - row.bottom()).abs() < px(ROW_HEIGHT));
     }
 
     #[gpui::test]

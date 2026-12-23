@@ -3,7 +3,7 @@
 use serde::Deserialize;
 
 use super::models::PrFile;
-use super::{API_URL, Client, GithubError, HttpResponse, decode_json, query_escape};
+use super::{API_URL, Client, GithubError, decode_json};
 use crate::Result;
 use crate::error::ResultExt;
 
@@ -24,10 +24,19 @@ struct RestPrFile {
     changes: i64,
     patch: String,
     previous_filename: String,
+    contents_url: Option<String>,
 }
 
 impl From<RestPrFile> for PrFile {
     fn from(f: RestPrFile) -> Self {
+        // Use the link only as provenance; callers build their own Contents API URL.
+        let content_head = f
+            .contents_url
+            .as_deref()
+            .and_then(|url| url.split_once('?'))
+            .and_then(|(_, query)| query.split('&').find_map(|arg| arg.strip_prefix("ref=")))
+            .filter(|head| head.len() == 40 && head.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .map(str::to_owned);
         PrFile {
             filename: f.filename,
             status: f.status,
@@ -36,6 +45,7 @@ impl From<RestPrFile> for PrFile {
             changes: f.changes,
             patch: f.patch,
             previous_filename: f.previous_filename,
+            content_head,
         }
     }
 }
@@ -44,16 +54,6 @@ impl From<RestPrFile> for PrFile {
 #[serde(default)]
 struct CompareResponse {
     files: Vec<RestPrFile>,
-}
-
-/// Go's REST error for a non-200 response: `GitHub API returned 404: <body>`.
-fn api_error(response: &HttpResponse) -> GithubError {
-    let message = format!(
-        "GitHub API returned {}: {}",
-        response.status,
-        String::from_utf8_lossy(&response.body)
-    );
-    GithubError::from_status(response, message)
 }
 
 impl Client {
@@ -70,7 +70,7 @@ impl Client {
                 .rest_get(&url, ACCEPT_JSON)
                 .wrap_err("fetch PR files")?;
             if response.status != 200 {
-                return Err(api_error(&response).into());
+                return Err(GithubError::from_api_status(&response).into());
             }
             let files: Vec<RestPrFile> = decode_json(&response.body).wrap_err("decode PR files")?;
             let count = files.len();
@@ -94,15 +94,17 @@ impl Client {
         path: &str,
         git_ref: &str,
     ) -> Result<String> {
-        let url = format!(
-            "{API_URL}/repos/{owner}/{repo}/contents/{path}?ref={}",
-            query_escape(git_ref)
-        );
+        let mut url = reqwest::Url::parse(API_URL).expect("valid GitHub API URL");
+        url.path_segments_mut()
+            .expect("GitHub API URL has path segments")
+            .extend(["repos", owner, repo, "contents"])
+            .extend(path.split('/'));
+        url.query_pairs_mut().append_pair("ref", git_ref);
         let response = self
-            .rest_get(&url, ACCEPT_RAW)
+            .rest_get(url.as_str(), ACCEPT_RAW)
             .wrap_err("fetch file content")?;
         if response.status != 200 {
-            return Err(api_error(&response).into());
+            return Err(GithubError::from_api_status(&response).into());
         }
         Ok(String::from_utf8_lossy(&response.body).into_owned())
     }
@@ -125,7 +127,7 @@ impl Client {
                 .rest_get(&url, ACCEPT_JSON)
                 .wrap_err("compare commits")?;
             if response.status != 200 {
-                return Err(api_error(&response).into());
+                return Err(GithubError::from_api_status(&response).into());
             }
             let result: CompareResponse = decode_json(&response.body).wrap_err("decode compare")?;
             let files = result.files;
@@ -172,9 +174,10 @@ mod tests {
             "/pulls/7/files",
             json_response(
                 r#"[{"sha":"abc","filename":"src/new.rs","status":"renamed","additions":3,"deletions":1,
-                "changes":4,"blob_url":"https://github.com/o/r/blob/abc/src/new.rs",
+                "changes":4,"contents_url":"https://api.github.com/repos/o/r/contents/src%2Fnew.rs?ref=057df26bae7bd2f6c572462684302ea58c8fbdef",
                 "patch":"@@ -1,2 +1,4 @@\n-old\n+new\n+more\n+lines","previous_filename":"src/old.rs"},
-                {"sha":"def","filename":"logo.png","status":"added","additions":0,"deletions":0,"changes":0}]"#,
+                {"sha":"def","filename":"logo.png","status":"added","additions":0,"deletions":0,"changes":0,
+                "contents_url":"https://api.github.com/repos/o/r/contents/logo.png?ref=moving-branch"}]"#,
             ),
         );
         let files = client(&fake).get_pr_files("o", "r", 7).unwrap();
@@ -189,6 +192,7 @@ mod tests {
                     changes: 4,
                     patch: "@@ -1,2 +1,4 @@\n-old\n+new\n+more\n+lines".into(),
                     previous_filename: "src/old.rs".into(),
+                    content_head: Some("057df26bae7bd2f6c572462684302ea58c8fbdef".into()),
                 },
                 PrFile {
                     filename: "logo.png".into(),
@@ -220,18 +224,22 @@ mod tests {
     }
 
     #[test]
-    fn rest_errors_match_go() {
+    fn rest_errors_keep_github_reason_but_not_proxy_html() {
         let fake = FakeTransport::new();
         fake.on_get("/files", response(404, r#"{"message":"Not Found"}"#));
         let err = client(&fake).get_pr_files("o", "r", 1).unwrap_err();
         assert_eq!(
             err.to_string(),
-            r#"GitHub API returned 404: {"message":"Not Found"}"#
+            "GitHub API returned 404 Not Found: Not Found"
         );
         assert!(matches!(
             err.github(),
             Some(GithubError::Http { status: 404, .. })
         ));
+
+        fake.on_get("/files", response(502, "<html>proxy diagnostic</html>"));
+        let err = client(&fake).get_pr_files("o", "r", 1).unwrap_err();
+        assert_eq!(err.to_string(), "GitHub API returned 502 Bad Gateway");
 
         fake.on_get("/files", json_response("{not json"));
         let err = client(&fake).get_pr_files("o", "r", 1).unwrap_err();
@@ -239,17 +247,17 @@ mod tests {
     }
 
     #[test]
-    fn get_file_content_escapes_ref_and_requests_raw() {
+    fn get_file_content_escapes_path_and_ref_and_requests_raw() {
         let fake = FakeTransport::new();
         fake.on_get("/contents/", json_response("fn main() {}\n"));
         let content = client(&fake)
-            .get_file_content("o", "r", "src/main.rs", "feature/x y")
+            .get_file_content("o", "r", "src/file?#.rs", "feature/x y")
             .unwrap();
         assert_eq!(content, "fn main() {}\n");
         assert_eq!(
             fake.get_calls(),
             vec![(
-                "https://api.github.com/repos/o/r/contents/src/main.rs?ref=feature%2Fx+y"
+                "https://api.github.com/repos/o/r/contents/src/file%3F%23.rs?ref=feature%2Fx+y"
                     .to_string(),
                 Some(ACCEPT_RAW.to_string())
             )]
@@ -287,16 +295,21 @@ mod tests {
     #[test]
     fn compare_commits_reads_files() {
         let fake = FakeTransport::new();
+        let head = "057df26bae7bd2f6c572462684302ea58c8fbdef";
         fake.on_get(
-            "/compare/a1...b2",
-            json_response(r#"{"status":"ahead","files":[{"filename":"x.go","status":"modified","patch":null}]}"#),
+            "/compare/a1...",
+            json_response(&format!(
+                r#"{{"status":"ahead","files":[{{"filename":"x.go","status":"modified","patch":null,
+                "contents_url":"https://api.github.com/repos/o/r/contents/x.go?ref={head}"}}]}}"#
+            )),
         );
-        let files = client(&fake).compare_commits("o", "r", "a1", "b2").unwrap();
+        let files = client(&fake).compare_commits("o", "r", "a1", head).unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].filename, "x.go");
+        assert_eq!(files[0].content_head.as_deref(), Some(head));
         assert_eq!(
             fake.get_calls()[0].0,
-            "https://api.github.com/repos/o/r/compare/a1...b2?per_page=100&page=1"
+            format!("https://api.github.com/repos/o/r/compare/a1...{head}?per_page=100&page=1")
         );
     }
 }

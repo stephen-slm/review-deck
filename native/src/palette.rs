@@ -1327,17 +1327,17 @@ pub fn run(
         }
         CommandKind::Checkout => {
             if let Some(detail) = detail {
-                detail.update(cx, |d, cx| d.checkout_from_palette(cx));
+                detail.update(cx, |d, cx| d.checkout(cx));
             }
         }
         CommandKind::OpenTerminal => {
             if let Some(detail) = detail {
-                detail.update(cx, |d, cx| d.open_terminal_from_palette(cx));
+                detail.update(cx, |d, cx| d.open_terminal(cx));
             }
         }
         CommandKind::MarkReady => {
             if let Some(detail) = detail {
-                detail.update(cx, |d, cx| d.mark_ready_from_palette(cx));
+                detail.update(cx, |d, cx| d.mark_ready(cx));
             }
         }
         CommandKind::ClosePr => {

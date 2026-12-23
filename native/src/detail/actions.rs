@@ -2,10 +2,8 @@
 //! terminal, copy and open (`Detail*Button.tsx` and `PRDetailPage.tsx`'s handlers).
 //!
 //! Buttons disable while their request runs. As on the web page, approve, request changes,
-//! ready for review and merge show their errors under the button and never toast; checkout
-//! and terminal toast (`handleCheckout`, `handleOpenTerminal`), except from the palette,
-//! which swallowed their errors. A success updates the PR in place at once (the approve
-//! button turns "Approved", a label appears) and then refreshes.
+//! ready for review and merge show their errors inline; checkout and terminal toast.
+//! The palette uses the same handlers for the same feedback.
 
 use gpui::{ClipboardItem, Context, Window};
 use review_deck_core::github::models::{PullRequest, Review};
@@ -13,7 +11,7 @@ use review_deck_core::services::clipboard::format_single_pr;
 use review_deck_core::time::GoTime;
 
 use super::view::{PrDetail, Section, merge_blocker, viewer_approved};
-use crate::prs::ListKey;
+use crate::prs::{CHECK_MERGE, ListKey, observed_merge, outcome_unknown, unconfirmed_message};
 use crate::ui::toast::ToastKind;
 
 /// How long an armed Close button waits for the confirming click.
@@ -48,28 +46,45 @@ impl PrDetail {
         let viewer = self.viewer_login(cx).to_owned();
         let node_id = pr.node_id.clone();
         self.spawn_action(
-            move |core| {
-                core.pull_requests()
-                    .approve_pr(&node_id, "")
-                    .map_err(|e| e.to_string())
-            },
+            move |core| core.pull_requests().approve_pr(&node_id, ""),
             move |this, result, cx| {
-                this.actions.approving = false;
-                match result {
-                    Ok(()) => {
-                        this.actions.approved = true;
-                        this.update_pr(|pr| {
-                            pr.reviews.push(Review {
-                                author: viewer,
-                                state: "APPROVED".into(),
-                                submitted_at: GoTime::now(),
-                                ..Default::default()
-                            })
-                        });
-                        this.refresh(cx);
+                if let Err(error) = result {
+                    if outcome_unknown(&error) {
+                        this.reconcile_after_refresh(
+                            move |this, refreshed, _| {
+                                this.actions.approving = false;
+                                let approved = this
+                                    .pr
+                                    .as_ref()
+                                    .is_some_and(|pr| viewer_approved(&pr.reviews, &viewer));
+                                if !refreshed || !approved {
+                                    this.actions.approve_error = Some(unconfirmed_message(
+                                        "approval",
+                                        &error,
+                                        refreshed,
+                                        "Check the reviews on GitHub before approving again.",
+                                    ));
+                                }
+                            },
+                            cx,
+                        );
+                    } else {
+                        this.actions.approving = false;
+                        this.actions.approve_error = Some(error.to_string());
                     }
-                    Err(error) => this.actions.approve_error = Some(error),
+                    return;
                 }
+                this.actions.approving = false;
+                this.actions.approved = true;
+                this.update_pr(|pr| {
+                    pr.reviews.push(Review {
+                        author: viewer,
+                        state: "APPROVED".into(),
+                        submitted_at: GoTime::now(),
+                        ..Default::default()
+                    })
+                });
+                this.refresh(cx);
             },
             cx,
         );
@@ -92,22 +107,33 @@ impl PrDetail {
         self.actions.request_error = None;
         let node_id = pr.node_id.clone();
         self.spawn_action_in(
-            move |core| {
-                core.pull_requests()
-                    .request_changes_pr(&node_id, &body)
-                    .map_err(|e| e.to_string())
-            },
-            move |this, result, window, cx| {
-                this.actions.requesting_changes = false;
-                match result {
-                    Ok(()) => {
-                        this.mark_request_input_for_clearing();
-                        if this.overlay == Some(super::view::Overlay::RequestChanges) {
-                            this.close_overlay(window, cx);
-                        }
-                        this.refresh(cx);
+            move |core| core.pull_requests().request_changes_pr(&node_id, &body),
+            move |this, result, window, cx| match result {
+                Ok(()) => {
+                    this.actions.requesting_changes = false;
+                    this.mark_request_input_for_clearing();
+                    if this.overlay == Some(super::view::Overlay::RequestChanges) {
+                        this.close_overlay(window, cx);
                     }
-                    Err(error) => this.actions.request_error = Some(error),
+                    this.refresh(cx);
+                }
+                Err(error) if outcome_unknown(&error) => {
+                    this.reconcile_after_refresh(
+                        move |this, refreshed, _| {
+                            this.actions.requesting_changes = false;
+                            this.actions.request_error = Some(unconfirmed_message(
+                                "the review submission",
+                                &error,
+                                refreshed,
+                                "Check the reviews on GitHub before submitting again.",
+                            ));
+                        },
+                        cx,
+                    );
+                }
+                Err(error) => {
+                    this.actions.requesting_changes = false;
+                    this.actions.request_error = Some(error.to_string());
                 }
             },
             window,
@@ -142,19 +168,35 @@ impl PrDetail {
         self.overlay = None;
         let node_id = pr.node_id.clone();
         self.spawn_action(
-            move |core| {
-                core.pull_requests()
-                    .merge_pr(&node_id, "SQUASH")
-                    .map_err(|e| e.to_string())
-            },
-            move |this, result, cx| {
-                this.actions.merging = false;
-                match result {
-                    Ok(outcome) => {
-                        this.actions.merge_result = Some(outcome);
-                        this.state.update(cx, |state, cx| state.go_back(cx));
-                    }
-                    Err(error) => this.actions.merge_error = Some(error),
+            move |core| core.pull_requests().merge_pr(&node_id, "SQUASH"),
+            move |this, result, cx| match result {
+                Ok(outcome) => this.finish_merge(outcome, cx),
+                Err(error) if outcome_unknown(&error) => {
+                    this.reconcile_after_refresh(
+                        move |this, refreshed, cx| {
+                            let outcome = this
+                                .pr
+                                .as_deref()
+                                .filter(|_| refreshed)
+                                .and_then(observed_merge);
+                            if let Some(outcome) = outcome {
+                                this.finish_merge(outcome.to_owned(), cx);
+                            } else {
+                                this.actions.merging = false;
+                                this.actions.merge_error = Some(unconfirmed_message(
+                                    "the merge",
+                                    &error,
+                                    refreshed,
+                                    CHECK_MERGE,
+                                ));
+                            }
+                        },
+                        cx,
+                    );
+                }
+                Err(error) => {
+                    this.actions.merging = false;
+                    this.actions.merge_error = Some(error.to_string());
                 }
             },
             cx,
@@ -162,18 +204,14 @@ impl PrDetail {
         cx.notify();
     }
 
-    /// `DetailReadyForReviewButton`: `MarkReadyForReview(prNodeId)`, its error under the
-    /// button.
+    fn finish_merge(&mut self, outcome: String, cx: &mut Context<Self>) {
+        self.actions.merging = false;
+        self.actions.merge_result = Some(outcome);
+        self.state.update(cx, |state, cx| state.go_back(cx));
+    }
+
+    /// Mark Ready for Review; errors appear under the button from either surface.
     pub fn mark_ready(&mut self, cx: &mut Context<Self>) {
-        self.run_mark_ready(true, cx);
-    }
-
-    /// The palette's "Mark Ready for Review": `.catch(() => {})`, so a failure shows nowhere.
-    pub fn mark_ready_from_palette(&mut self, cx: &mut Context<Self>) {
-        self.run_mark_ready(false, cx);
-    }
-
-    fn run_mark_ready(&mut self, show_error: bool, cx: &mut Context<Self>) {
         let Some(pr) = self.open_pr().filter(|pr| pr.is_draft).cloned() else {
             return;
         };
@@ -184,11 +222,7 @@ impl PrDetail {
         self.actions.ready_error = None;
         let node_id = pr.node_id.clone();
         self.spawn_action(
-            move |core| {
-                core.pull_requests()
-                    .mark_ready_for_review(&node_id)
-                    .map_err(|e| e.to_string())
-            },
+            move |core| core.pull_requests().mark_ready_for_review(&node_id),
             move |this, result, cx| {
                 this.actions.marking_ready = false;
                 match result {
@@ -196,11 +230,7 @@ impl PrDetail {
                         this.update_pr(|pr| pr.is_draft = false);
                         this.refresh(cx);
                     }
-                    Err(error) => {
-                        if show_error {
-                            this.actions.ready_error = Some(error);
-                        }
-                    }
+                    Err(error) => this.actions.ready_error = Some(error.to_string()),
                 }
             },
             cx,
@@ -250,18 +280,14 @@ impl PrDetail {
             return;
         }
         self.actions.closing = true;
-        self.actions.close_armed = false;
         self.actions.close_error = None;
         let node_id = pr.node_id.clone();
         let number = pr.number;
         self.spawn_action(
-            move |core| {
-                core.pull_requests()
-                    .close_pr(&node_id)
-                    .map_err(|e| e.to_string())
-            },
+            move |core| core.pull_requests().close_pr(&node_id),
             move |this, result, cx| {
                 this.actions.closing = false;
+                this.actions.close_armed = false;
                 match result {
                     Ok(()) => {
                         if toast {
@@ -272,9 +298,9 @@ impl PrDetail {
                     }
                     Err(error) => {
                         if toast {
-                            this.toast(error, ToastKind::Error, cx);
+                            this.toast(error.to_string(), ToastKind::Error, cx);
                         } else {
-                            this.actions.close_error = Some(error);
+                            this.actions.close_error = Some(error.to_string());
                         }
                     }
                 }
@@ -284,18 +310,8 @@ impl PrDetail {
         cx.notify();
     }
 
-    /// `handleCheckout`: `CheckoutPR(owner, repo, number)` in the tracked clone, toasting
-    /// "Checked out <branch>" or the error.
+    /// Check out the PR in the tracked clone and reload its actual current branch.
     pub fn checkout(&mut self, cx: &mut Context<Self>) {
-        self.run_checkout(true, cx);
-    }
-
-    /// The palette's "Checkout Branch": no toast either way (`.catch(() => {})`).
-    pub fn checkout_from_palette(&mut self, cx: &mut Context<Self>) {
-        self.run_checkout(false, cx);
-    }
-
-    fn run_checkout(&mut self, toast: bool, cx: &mut Context<Self>) {
         let (Some(workspace), Some(pr)) = (self.workspace.clone(), self.pr.clone()) else {
             return;
         };
@@ -303,25 +319,18 @@ impl PrDetail {
             return;
         }
         self.checking_out = true;
+        let number = pr.number;
         self.spawn_action(
-            move |_| {
-                workspace
-                    .checkout_pr(&pr.repo_owner, &pr.repo_name, pr.number)
-                    .map(|()| pr.head_ref.clone())
-                    .map_err(|e| e.to_string())
-            },
+            move |_| workspace.checkout_pr(&pr.repo_owner, &pr.repo_name, number),
             move |this, result, cx| {
                 this.checking_out = false;
                 match result {
-                    // Only the page's own checkout refreshes the branch shown; the palette's,
-                    // like React's, does not.
-                    Ok(branch) if toast => {
-                        this.toast(format!("Checked out {branch}"), ToastKind::Success, cx);
-                        this.current_branch = Some(branch);
+                    Ok(()) => {
+                        this.current_branch = None;
+                        this.load_current_branch(cx);
+                        this.toast(format!("Checked out #{number}"), ToastKind::Success, cx);
                     }
-                    Ok(_) => {}
-                    Err(error) if toast => this.toast(error, ToastKind::Error, cx),
-                    Err(_) => {}
+                    Err(error) => this.toast(error.to_string(), ToastKind::Error, cx),
                 }
             },
             cx,
@@ -329,32 +338,16 @@ impl PrDetail {
         cx.notify();
     }
 
-    /// `handleOpenTerminal`: `OpenTerminal(owner, repo)` at the tracked clone; an error
-    /// toasts.
+    /// Open a terminal at the tracked clone; an error toasts.
     pub fn open_terminal(&mut self, cx: &mut Context<Self>) {
-        self.run_open_terminal(true, cx);
-    }
-
-    /// The palette's "Open Terminal in Repo": errors are swallowed.
-    pub fn open_terminal_from_palette(&mut self, cx: &mut Context<Self>) {
-        self.run_open_terminal(false, cx);
-    }
-
-    fn run_open_terminal(&mut self, toast: bool, cx: &mut Context<Self>) {
         let (Some(workspace), Some(pr)) = (self.workspace.clone(), self.pr.clone()) else {
             return;
         };
         self.spawn_action(
-            move |_| {
-                workspace
-                    .open_terminal(&pr.repo_owner, &pr.repo_name)
-                    .map_err(|e| e.to_string())
-            },
-            move |this, result, cx| {
-                if let Err(error) = result
-                    && toast
-                {
-                    this.toast(error, ToastKind::Error, cx);
+            move |_| workspace.open_terminal(&pr.repo_owner, &pr.repo_name),
+            |this, result, cx| {
+                if let Err(error) = result {
+                    this.toast(error.to_string(), ToastKind::Error, cx);
                 }
             },
             cx,

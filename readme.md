@@ -19,6 +19,7 @@ Press `Cmd+K` for the command palette or `?` for keyboard shortcuts.
 ## Development
 
 - `make test` runs the workspace tests.
+- `make visual-smoke` captures native UI fixtures in `target/visual-smoke/` without using live GitHub data.
 - `make lint` runs Clippy and checks formatting.
 - `make bundle` builds the macOS app bundle.
 - `make install` builds and installs the app in `/Applications`.

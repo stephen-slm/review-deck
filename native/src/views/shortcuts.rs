@@ -100,6 +100,7 @@ pub const FILES_HINTS: &[Hint] = &[
     hint("\u{2193}/\u{2191}", "scroll a few lines"),
     hint("gg/G", "top/bottom of the diff"),
     hint("h/l", "focus tree/diff"),
+    hint("Shift+F", "toggle diff focus"),
     hint("\u{2190}/\u{2192}", "tree: collapse/expand folder"),
     hint("z/Space", "fold file"),
 ];

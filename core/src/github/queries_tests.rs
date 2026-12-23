@@ -578,9 +578,20 @@ fn viewer_open_prs_use_rest_search() {
         )]
     );
 
-    fake.on_get("/search/issues", crate::github::fake::response(422, "{}"));
+    fake.on_get(
+        "/search/issues",
+        crate::github::fake::response(
+            422,
+            r#"{"message":"Validation Failed","errors":[{"message":"The listed users cannot be searched"}]}"#,
+        ),
+    );
     let err = client(&fake).get_viewer_open_prs().unwrap_err();
-    assert_eq!(err.to_string(), "search PRs: HTTP 422");
+    let message = err.to_string();
+    assert!(message.contains("Validation Failed"), "{message}");
+    assert!(
+        message.contains("The listed users cannot be searched"),
+        "{message}"
+    );
 }
 
 #[test]
